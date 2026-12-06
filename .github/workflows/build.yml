@@ -26,7 +26,7 @@ jobs:
       - name: Install Python Cairo/Pango dependencies for K58 PDF tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi python3-cairo gir1.2-pango-1.0 fonts-dejavu-core
+          sudo apt-get install -y python3-gi python3-gi-cairo python3-cairo gir1.2-pango-1.0 fonts-dejavu-core
 
       - name: Install npm dependencies
         run: npm ci

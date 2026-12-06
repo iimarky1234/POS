@@ -4,6 +4,7 @@ dist-electron/
 release/
 data/
 tsconfig.tsbuildinfo
+.npmrc
 .env
 .env.*
 *.log
