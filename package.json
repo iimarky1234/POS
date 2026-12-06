@@ -12,8 +12,8 @@
     "dev:client": "node ./node_modules/vite/bin/vite.js",
     "build": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
     "build:electron": "node scripts/build-electron.mjs",
-    "dist:linux": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz",
-    "dist:win": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip",
+    "dist:linux": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz --publish never",
+    "dist:win": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip --publish never",
     "start": "NODE_ENV=production node ./node_modules/tsx/dist/cli.mjs server/index.ts",
     "test": "node ./node_modules/vitest/vitest.mjs run"
   },
