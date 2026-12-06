@@ -1,0 +1,259 @@
+export type PaymentMethod = 'cash' | 'transfer' | 'debt' | 'mixed';
+export type DiscountType = 'amount' | 'percent';
+export type OrderStatus = 'completed' | 'voided';
+export type StockLogType = 'stock_in' | 'sale' | 'adjustment' | 'void_sale';
+export type DebtTransactionType = 'credit_sale' | 'payment' | 'void_reversal';
+
+export interface Product {
+  id: string;
+  sku: string;
+  barcode: string;
+  name: string;
+  category: string;
+  base_unit: string;
+  cost_price: number;
+  sell_price: number;
+  current_stock: number;
+  min_stock: number;
+  nearest_expiry_date: string;
+  is_quick_access: boolean;
+  allow_decimal: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductUnit {
+  id: string;
+  product_id: string;
+  unit_name: string;
+  conversion_rate: number;
+  sell_price: number;
+  barcode: string;
+}
+
+export interface Batch {
+  id: string;
+  product_id: string;
+  batch_code: string;
+  expiry_date: string;
+  initial_qty: number;
+  remaining_qty: number;
+  cost_price: number;
+  supplier: string;
+  received_at: string;
+}
+
+export interface ProductWithDetails extends Product {
+  units: ProductUnit[];
+  batches: Batch[];
+}
+
+export interface StockLog {
+  id: string;
+  product_id: string;
+  product_name: string;
+  type: StockLogType;
+  qty_delta: number;
+  unit_cost: number;
+  batch_code: string;
+  expiry_date: string;
+  supplier: string;
+  reason: string;
+  ref_id: string;
+  created_at: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  address: string;
+  total_debt: number;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DebtTransaction {
+  id: string;
+  customer_id: string;
+  customer_name: string;
+  type: DebtTransactionType;
+  amount: number;
+  balance_after: number;
+  order_id: string;
+  payment_method: string;
+  note: string;
+  created_at: string;
+}
+
+export interface BatchAllocation {
+  batch_id: string;
+  batch_code: string;
+  qty: number;
+  cost_price: number;
+}
+
+export interface OrderItem {
+  id: string;
+  order_id: string;
+  order_code: string;
+  product_id: string;
+  product_name: string;
+  unit_name: string;
+  conversion_rate: number;
+  quantity: number;
+  base_quantity: number;
+  unit_price: number;
+  unit_cost: number;
+  line_total: number;
+  line_profit: number;
+  batch_allocations: BatchAllocation[];
+}
+
+export interface Order {
+  id: string;
+  order_code: string;
+  created_at: string;
+  customer_id: string;
+  customer_name: string;
+  subtotal: number;
+  discount_type: DiscountType;
+  discount_value: number;
+  discount_amount: number;
+  total: number;
+  payment_method: PaymentMethod;
+  paid_amount: number;
+  change_amount: number;
+  debt_amount: number;
+  total_cost: number;
+  profit: number;
+  status: OrderStatus;
+  voided_at: string;
+  void_reason: string;
+  note: string;
+  items?: OrderItem[];
+}
+
+export interface StoreSettings {
+  store_name: string;
+  store_address: string;
+  store_phone: string;
+  receipt_footer: string;
+  auto_print_k58: boolean;
+  cups_printer_name: string;
+  direct_cups_print: boolean;
+  bank_bin: string;
+  bank_account_no: string;
+  bank_account_name: string;
+}
+
+export interface DashboardSummary {
+  today_revenue: number;
+  today_profit: number;
+  today_orders: number;
+  total_debt: number;
+  debt_customers_count: number;
+  expiring_soon_count: number;
+  low_stock_count: number;
+  chart: Array<{
+    date: string;
+    label: string;
+    revenue: number;
+    profit: number;
+    orders: number;
+  }>;
+  top_products: Array<{
+    product_id: string;
+    product_name: string;
+    base_unit: string;
+    total_qty: number;
+    total_revenue: number;
+    total_profit: number;
+  }>;
+}
+
+export interface CreateOrderItemInput {
+  product_id: string;
+  unit_name: string;
+  quantity: number;
+  unit_price?: number;
+}
+
+export interface CreateOrderInput {
+  customer_id?: string;
+  items: CreateOrderItemInput[];
+  discount_type?: DiscountType;
+  discount_value?: number;
+  payment_method: PaymentMethod;
+  paid_amount: number;
+  note?: string;
+}
+
+export interface StockInInput {
+  unit_name?: string;
+  quantity: number;
+  unit_cost: number;
+  batch_code?: string;
+  expiry_date?: string;
+  supplier?: string;
+  note?: string;
+}
+
+export interface StockAdjustmentInput {
+  new_stock: number;
+  reason: string;
+  expiry_date?: string;
+}
+
+export interface DebtPaymentInput {
+  amount: number;
+  payment_method: 'cash' | 'transfer';
+  note?: string;
+}
+
+export interface UpsertProductInput {
+  sku?: string;
+  barcode?: string;
+  name: string;
+  category: string;
+  base_unit: string;
+  cost_price: number;
+  sell_price: number;
+  current_stock?: number;
+  min_stock: number;
+  nearest_expiry_date?: string;
+  is_quick_access: boolean;
+  allow_decimal: boolean;
+  units: Array<{
+    id?: string;
+    unit_name: string;
+    conversion_rate: number;
+    sell_price: number;
+    barcode?: string;
+  }>;
+}
+
+export interface BarcodeLookupResult {
+  found: boolean;
+  barcode: string;
+  name: string;
+  brand: string;
+  quantity: string;
+  category: string;
+  base_unit: string;
+  source:
+    | 'openfoodfacts'
+    | 'openbeautyfacts'
+    | 'openproductsfacts'
+    | 'openpetfoodfacts'
+    | 'upcitemdb'
+    | 'none';
+}
+
+export interface CsvImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: Array<{ row: number; reason: string }>;
+}

@@ -1,0 +1,762 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Barcode,
+  Minus,
+  Plus,
+  Scale,
+  Search,
+  ShoppingCart,
+  Trash2,
+  Zap,
+} from 'lucide-react';
+import {
+  daysUntilExpiry,
+  formatQty,
+  formatVND,
+  normalizeVi,
+  roundQty,
+  roundVND,
+} from '../../shared/format.ts';
+import type {
+  Customer,
+  DiscountType,
+  Order,
+  PaymentMethod,
+  ProductWithDetails,
+  StoreSettings,
+} from '../../shared/types.ts';
+import { CheckoutModal } from '../components/CheckoutModal.tsx';
+import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
+
+export interface CartItem {
+  key: string;
+  product_id: string;
+  product_name: string;
+  unit_name: string;
+  conversion_rate: number;
+  quantity: number;
+  unit_price: number;
+  allow_decimal: boolean;
+}
+
+export interface HeldCart {
+  id: string;
+  label: string;
+  items: CartItem[];
+  discountType: DiscountType;
+  discountValue: number;
+}
+
+interface PosPageProps {
+  products: ProductWithDetails[];
+  customers: Customer[];
+  settings: StoreSettings;
+  onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
+  onCompleteOrder: (params: {
+    items: Array<{
+      product_id: string;
+      unit_name: string;
+      quantity: number;
+      unit_price: number;
+    }>;
+    discount_type: DiscountType;
+    discount_value: number;
+    payment_method: PaymentMethod;
+    paid_amount: number;
+    customer_id?: string;
+    note?: string;
+  }) => Promise<Order>;
+  onToast: (msg: string) => void;
+}
+
+const INITIAL_CARTS: HeldCart[] = [
+  { id: 'tab_1', label: 'Đơn 1', items: [], discountType: 'amount', discountValue: 0 },
+];
+
+export function PosPage({
+  products,
+  customers,
+  settings,
+  onCreateCustomer,
+  onCompleteOrder,
+  onToast,
+}: PosPageProps) {
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [carts, setCarts] = useState<HeldCart[]>(INITIAL_CARTS);
+  const [activeCartId, setActiveCartId] = useState<string>('tab_1');
+  const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
+  const [showCheckout, setShowCheckout] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const activeCart = useMemo(
+    () => carts.find((c) => c.id === activeCartId) || carts[0],
+    [carts, activeCartId]
+  );
+
+  const updateActiveCart = (updater: (cart: HeldCart) => HeldCart) => {
+    setCarts((prev) => prev.map((c) => (c.id === activeCart.id ? updater(c) : c)));
+  };
+
+  // Auto-focus barcode/search input on mount and F2 / F9 shortcuts
+  useEffect(() => {
+    searchInputRef.current?.focus();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        if (activeCart.items.length > 0 && !showCheckout) {
+          setShowCheckout(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeCart.items.length, showCheckout]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of products) {
+      if (p.category) set.add(p.category);
+    }
+    return Array.from(set);
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = normalizeVi(search);
+    return products.filter((p) => {
+      if (categoryFilter === 'QUICK' && !p.is_quick_access) return false;
+      if (
+        categoryFilter !== 'ALL' &&
+        categoryFilter !== 'QUICK' &&
+        p.category !== categoryFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const inName = normalizeVi(p.name).includes(q);
+      const inSku = normalizeVi(p.sku).includes(q);
+      const inBarcode =
+        p.barcode.includes(search.trim()) ||
+        p.units.some((u) => u.barcode && u.barcode.includes(search.trim()));
+      return inName || inSku || inBarcode;
+    });
+  }, [products, search, categoryFilter]);
+
+  const addToCart = (
+    product: ProductWithDetails,
+    unitName: string = product.base_unit,
+    qtyToAdd: number = 1,
+    customPrice?: number
+  ) => {
+    let conversionRate = 1;
+    let unitPrice = product.sell_price;
+    if (unitName !== product.base_unit) {
+      const matched = product.units.find((u) => u.unit_name === unitName);
+      if (matched) {
+        conversionRate = matched.conversion_rate;
+        unitPrice = matched.sell_price;
+      }
+    }
+    const finalPrice = roundVND(customPrice ?? unitPrice);
+    const key = `${product.id}__${unitName}__${finalPrice}`;
+
+    updateActiveCart((cart) => {
+      const existing = cart.items.find((i) => i.key === key);
+      if (existing) {
+        return {
+          ...cart,
+          items: cart.items.map((i) =>
+            i.key === key ? { ...i, quantity: roundQty(i.quantity + qtyToAdd) } : i
+          ),
+        };
+      }
+      return {
+        ...cart,
+        items: [
+          ...cart.items,
+          {
+            key,
+            product_id: product.id,
+            product_name: product.name,
+            unit_name: unitName,
+            conversion_rate: conversionRate,
+            quantity: roundQty(qtyToAdd),
+            unit_price: finalPrice,
+            allow_decimal: product.allow_decimal,
+          },
+        ],
+      };
+    });
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const raw = search.trim();
+    if (!raw) return;
+
+    // 1. Exact barcode match on base product or conversion unit
+    for (const p of products) {
+      if (p.barcode && p.barcode === raw) {
+        e.preventDefault();
+        addToCart(p, p.base_unit, 1);
+        onToast(`Đã thêm: ${p.name} (${p.base_unit})`);
+        setSearch('');
+        return;
+      }
+      const matchedUnit = p.units.find((u) => u.barcode && u.barcode === raw);
+      if (matchedUnit) {
+        e.preventDefault();
+        addToCart(p, matchedUnit.unit_name, 1);
+        onToast(`Đã thêm: ${p.name} (${matchedUnit.unit_name})`);
+        setSearch('');
+        return;
+      }
+    }
+
+    // 2. If only 1 filtered product matches search, add it
+    if (filteredProducts.length === 1) {
+      e.preventDefault();
+      const only = filteredProducts[0];
+      addToCart(only, only.base_unit, 1);
+      onToast(`Đã thêm: ${only.name}`);
+      setSearch('');
+    }
+  };
+
+  const changeItemUnit = (itemKey: string, newUnitName: string) => {
+    const item = activeCart.items.find((i) => i.key === itemKey);
+    if (!item) return;
+    const product = products.find((p) => p.id === item.product_id);
+    if (!product) return;
+
+    let rate = 1;
+    let price = product.sell_price;
+    if (newUnitName !== product.base_unit) {
+      const u = product.units.find((x) => x.unit_name === newUnitName);
+      if (u) {
+        rate = u.conversion_rate;
+        price = u.sell_price;
+      }
+    }
+    const newKey = `${product.id}__${newUnitName}__${price}`;
+
+    updateActiveCart((cart) => ({
+      ...cart,
+      items: cart.items.map((i) =>
+        i.key === itemKey
+          ? {
+              ...i,
+              key: newKey,
+              unit_name: newUnitName,
+              conversion_rate: rate,
+              unit_price: price,
+            }
+          : i
+      ),
+    }));
+  };
+
+  const updateItemQty = (itemKey: string, nextQty: number) => {
+    if (nextQty <= 0) {
+      updateActiveCart((cart) => ({
+        ...cart,
+        items: cart.items.filter((i) => i.key !== itemKey),
+      }));
+      return;
+    }
+    updateActiveCart((cart) => ({
+      ...cart,
+      items: cart.items.map((i) =>
+        i.key === itemKey ? { ...i, quantity: roundQty(nextQty) } : i
+      ),
+    }));
+  };
+
+  const addHeldCart = () => {
+    const nextNum = carts.length + 1;
+    const newId = `tab_${Date.now()}`;
+    setCarts((prev) => [
+      ...prev,
+      { id: newId, label: `Đơn ${nextNum}`, items: [], discountType: 'amount', discountValue: 0 },
+    ]);
+    setActiveCartId(newId);
+  };
+
+  const removeHeldCart = (id: string) => {
+    if (carts.length === 1) {
+      setCarts([
+        { id: 'tab_1', label: 'Đơn 1', items: [], discountType: 'amount', discountValue: 0 },
+      ]);
+      setActiveCartId('tab_1');
+      return;
+    }
+    const next = carts.filter((c) => c.id !== id);
+    setCarts(next);
+    if (activeCartId === id) {
+      setActiveCartId(next[0].id);
+    }
+  };
+
+  const subtotal = useMemo(
+    () =>
+      activeCart.items.reduce(
+        (sum, item) => sum + roundVND(item.quantity * item.unit_price),
+        0
+      ),
+    [activeCart.items]
+  );
+
+  const discountAmount = useMemo(() => {
+    const val = Math.max(0, activeCart.discountValue || 0);
+    const raw =
+      activeCart.discountType === 'percent'
+        ? roundVND((subtotal * Math.min(100, val)) / 100)
+        : roundVND(val);
+    return Math.min(subtotal, raw);
+  }, [subtotal, activeCart.discountType, activeCart.discountValue]);
+
+  const total = Math.max(0, subtotal - discountAmount);
+
+  // Track base quantity requested in cart per product for oversell warning badge
+  const cartBaseQtyByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of activeCart.items) {
+      map.set(
+        item.product_id,
+        roundQty((map.get(item.product_id) || 0) + item.quantity * item.conversion_rate)
+      );
+    }
+    return map;
+  }, [activeCart.items]);
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-84px)]">
+      {/* Left: Search + Categories + Product Grid */}
+      <div className="flex flex-col gap-3 lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+        {/* Barcode / Search Input */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Quét mã vạch hoặc gõ tên hàng không dấu (VD: mi tom, gao, coca)... [F2]"
+            className="w-full rounded-2xl border-2 border-slate-300 bg-white py-3.5 pl-12 pr-28 text-base font-semibold text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none"
+          />
+          <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+            <Barcode className="h-4 w-4 text-emerald-600" />
+            <span>Sẵn sàng quét</span>
+          </div>
+        </div>
+
+        {/* Category Filter Pills */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            onClick={() => setCategoryFilter('ALL')}
+            className={`shrink-0 rounded-xl px-4 py-2 text-sm font-bold transition ${
+              categoryFilter === 'ALL'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            Tất cả ({products.length})
+          </button>
+          <button
+            onClick={() => setCategoryFilter('QUICK')}
+            className={`flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
+              categoryFilter === 'QUICK'
+                ? 'bg-amber-500 text-white'
+                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <Zap className="h-4 w-4" />
+            Bán nhanh (Không mã)
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setCategoryFilter(cat)}
+              className={`shrink-0 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                categoryFilter === cat
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        {/* Product Grid */}
+        <div className="flex-1 overflow-y-auto pr-1">
+          {filteredProducts.length === 0 ? (
+            <div className="flex h-56 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white text-slate-500">
+              <p className="text-base font-bold">Không tìm thấy sản phẩm phù hợp</p>
+              <p className="text-sm">Thử gõ từ khóa khác hoặc bấm Xóa tìm kiếm</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {filteredProducts.map((p) => {
+                const expDays = daysUntilExpiry(p.nearest_expiry_date);
+                const isExpiring = expDays !== null && expDays <= 30;
+                const isLow = p.current_stock <= p.min_stock;
+                const isNegative = p.current_stock <= 0;
+
+                return (
+                  <div
+                    key={p.id}
+                    onClick={() => addToCart(p, p.base_unit, 1)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        addToCart(p, p.base_unit, 1);
+                      }
+                    }}
+                    className={`group flex min-h-[136px] cursor-pointer flex-col justify-between rounded-2xl border-2 bg-white p-3.5 shadow-sm transition active:scale-[0.98] ${
+                      isExpiring
+                        ? 'border-rose-300 hover:border-rose-500'
+                        : isNegative
+                          ? 'border-orange-300 hover:border-orange-500'
+                          : isLow
+                            ? 'border-amber-300 hover:border-amber-500'
+                            : 'border-slate-200 hover:border-emerald-500'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="line-clamp-2 text-sm font-bold text-slate-900 group-hover:text-emerald-700">
+                          {p.name}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                            isNegative
+                              ? 'bg-orange-100 text-orange-800'
+                              : isLow
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          Tồn: {formatQty(p.current_stock)} {p.base_unit}
+                        </span>
+                        {isExpiring && expDays !== null && (
+                          <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700">
+                            {expDays <= 0 ? 'Hết hạn!' : `HSD ${expDays}n`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-end justify-between gap-1">
+                      <div>
+                        <div className="text-base font-extrabold text-emerald-700 tabular-nums">
+                          {formatVND(p.sell_price)}
+                        </div>
+                        <div className="text-[11px] font-medium text-slate-500">
+                          / {p.base_unit}
+                          {p.units.length > 0 && ` (+${p.units.length} ĐV)`}
+                        </div>
+                      </div>
+
+                      {p.is_quick_access && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQuickProduct(p);
+                          }}
+                          title="Nhập số lẻ hoặc bán theo tiền"
+                          className="flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-200"
+                        >
+                          <Scale className="h-3.5 w-3.5" />
+                          Lẻ/Tiền
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right: Held Orders + Active Cart + Checkout */}
+      <div className="flex min-h-[520px] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+        {/* Giỏ hàng Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <ShoppingCart className="h-6 w-6 text-emerald-600" />
+            <h2 className="text-lg font-extrabold text-slate-900">Giỏ hàng</h2>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-sm font-extrabold text-emerald-800">
+              {activeCart.items.length} món
+            </span>
+          </div>
+        </div>
+
+        {/* Order Tabs */}
+        <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 overflow-x-auto">
+          {carts.map((c) => {
+            const isActive = c.id === activeCart.id;
+            return (
+              <div
+                key={c.id}
+                onClick={() => setActiveCartId(c.id)}
+                className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-base font-bold transition ${
+                  isActive
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <span>
+                  {c.label} {c.items.length > 0 ? `(${c.items.length})` : ''}
+                </span>
+                {carts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeHeldCart(c.id);
+                    }}
+                    className={`rounded-full p-0.5 text-sm ${
+                      isActive ? 'hover:bg-emerald-700' : 'hover:bg-slate-200'
+                    }`}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={addHeldCart}
+            className="shrink-0 rounded-xl border border-dashed border-slate-300 px-3.5 py-2 text-sm font-bold text-slate-600 hover:bg-white hover:text-emerald-700"
+          >
+            + Đơn chờ
+          </button>
+        </div>
+
+        {/* Cart Items */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {activeCart.items.length === 0 ? (
+            <div className="flex h-48 flex-col items-center justify-center text-slate-400">
+              <ShoppingCart className="mb-2 h-10 w-10 stroke-[1.5]" />
+              <p className="text-sm font-bold text-slate-500">Giỏ hàng đang trống</p>
+              <p className="text-xs">Quét mã vạch hoặc bấm vào sản phẩm bên trái</p>
+            </div>
+          ) : (
+            activeCart.items.map((item) => {
+              const product = products.find((p) => p.id === item.product_id);
+              const totalRequestedBase = cartBaseQtyByProduct.get(item.product_id) || 0;
+              const isOverStock = product ? totalRequestedBase > product.current_stock : false;
+              const unitOptions = product
+                ? [
+                    { unit_name: product.base_unit, sell_price: product.sell_price },
+                    ...product.units.map((u) => ({
+                      unit_name: u.unit_name,
+                      sell_price: u.sell_price,
+                    })),
+                  ]
+                : [{ unit_name: item.unit_name, sell_price: item.unit_price }];
+
+              return (
+                <div
+                  key={item.key}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1">
+                      <div className="text-base font-bold text-slate-900">{item.product_name}</div>
+                      {isOverStock && product && (
+                        <div className="mt-0.5 inline-flex items-center gap-1 text-xs font-bold text-orange-700">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Vượt tồn kho ({formatQty(product.current_stock)} {product.base_unit}) — Bán âm kho
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(item.key, 0)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={item.unit_name}
+                        onChange={(e) => changeItemUnit(item.key, e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-emerald-600 focus:outline-none"
+                      >
+                        {unitOptions.map((u) => (
+                          <option key={u.unit_name} value={u.unit_name}>
+                            {u.unit_name} ({formatVND(u.sell_price)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => updateItemQty(item.key, item.quantity - 1)}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <input
+                        type="number"
+                        step={item.allow_decimal ? '0.1' : '1'}
+                        min="0.01"
+                        value={item.quantity}
+                        onChange={(e) =>
+                          updateItemQty(item.key, Math.max(0, Number(e.target.value) || 0))
+                        }
+                        className="h-10 w-16 rounded-lg border border-slate-300 bg-white text-center text-base font-extrabold text-slate-900 tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateItemQty(item.key, item.quantity + 1)}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="text-right text-base font-extrabold text-slate-900 tabular-nums">
+                      {formatVND(roundVND(item.quantity * item.unit_price))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Sticky Bottom Summary & Checkout Button */}
+        <div className="border-t border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="font-semibold text-slate-600">Giảm giá:</span>
+            <div className="flex items-center gap-1.5">
+              <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActiveCart((c) => ({ ...c, discountType: 'amount', discountValue: 0 }))
+                  }
+                  className={`rounded-md px-2 py-1 ${
+                    activeCart.discountType === 'amount'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  ₫
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActiveCart((c) => ({ ...c, discountType: 'percent', discountValue: 0 }))
+                  }
+                  className={`rounded-md px-2 py-1 ${
+                    activeCart.discountType === 'percent'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  %
+                </button>
+              </div>
+              <input
+                type="number"
+                min="0"
+                step={activeCart.discountType === 'amount' ? '1000' : '1'}
+                value={activeCart.discountValue || ''}
+                placeholder="0"
+                onChange={(e) =>
+                  updateActiveCart((c) => ({
+                    ...c,
+                    discountValue: Math.max(0, Number(e.target.value) || 0),
+                  }))
+                }
+                className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right text-sm font-bold tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-baseline justify-between">
+            <span className="text-lg font-bold text-slate-700">Tổng cộng:</span>
+            <span className="text-3xl font-extrabold text-emerald-700 tabular-nums">
+              {formatVND(total)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={activeCart.items.length === 0}
+            onClick={() => setShowCheckout(true)}
+            className="w-full rounded-2xl bg-emerald-600 py-4 text-xl font-extrabold text-white shadow-lg transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            THANH TOÁN (F9)
+          </button>
+        </div>
+      </div>
+
+      {quickProduct && (
+        <QuickEntryPopover
+          product={quickProduct}
+          onAdd={(qty, unitName, unitPrice) => {
+            addToCart(quickProduct, unitName, qty, unitPrice);
+            onToast(`Đã thêm ${formatQty(qty)} ${unitName} ${quickProduct.name}`);
+          }}
+          onClose={() => setQuickProduct(null)}
+        />
+      )}
+
+      {showCheckout && (
+        <CheckoutModal
+          subtotal={subtotal}
+          discountAmount={discountAmount}
+          total={total}
+          customers={customers}
+          settings={settings}
+          onCreateCustomer={onCreateCustomer}
+          onConfirm={async (params) => {
+            await onCompleteOrder({
+              items: activeCart.items.map((i) => ({
+                product_id: i.product_id,
+                unit_name: i.unit_name,
+                quantity: i.quantity,
+                unit_price: i.unit_price,
+              })),
+              discount_type: activeCart.discountType,
+              discount_value: activeCart.discountValue,
+              ...params,
+            });
+            updateActiveCart((c) => ({
+              ...c,
+              items: [],
+              discountValue: 0,
+            }));
+            setShowCheckout(false);
+            searchInputRef.current?.focus();
+          }}
+          onClose={() => setShowCheckout(false)}
+        />
+      )}
+    </div>
+  );
+}

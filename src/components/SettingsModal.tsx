@@ -1,0 +1,381 @@
+import QRCode from 'qrcode';
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, Printer, RefreshCw, RotateCcw, Save, X } from 'lucide-react';
+import type { StoreSettings } from '../../shared/types.ts';
+import { VIETNAM_BANKS, buildVietQRPayload } from '../../shared/vietqr.ts';
+import { api } from '../api.ts';
+
+interface SettingsModalProps {
+  settings: StoreSettings;
+  onSave: (next: Partial<StoreSettings>) => Promise<void>;
+  onResetDemo: () => Promise<void>;
+  onClose: () => void;
+}
+
+export function SettingsModal({
+  settings,
+  onSave,
+  onResetDemo,
+  onClose,
+}: SettingsModalProps) {
+  const [form, setForm] = useState<StoreSettings>(settings);
+  const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [qrPreview, setQrPreview] = useState('');
+  const [printers, setPrinters] = useState<Array<{ name: string; status: string; isDefault: boolean }>>([]);
+  const [loadingPrinters, setLoadingPrinters] = useState(false);
+  const [manualPrinter, setManualPrinter] = useState(false);
+  const [testingCups, setTestingCups] = useState(false);
+  const [cupsFeedback, setCupsFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const loadPrinters = useCallback(async () => {
+    setLoadingPrinters(true);
+    try {
+      const res = await api.listPrinters();
+      setPrinters(res.printers);
+    } catch {
+      setPrinters([]);
+    } finally {
+      setLoadingPrinters(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPrinters();
+  }, [loadPrinters]);
+
+  useEffect(() => {
+    const payload = buildVietQRPayload({
+      bankBin: form.bank_bin,
+      accountNumber: form.bank_account_no,
+      amount: 50000,
+      description: 'TEST QR',
+    });
+    QRCode.toDataURL(payload, { width: 160, margin: 1 })
+      .then(setQrPreview)
+      .catch(() => setQrPreview(''));
+  }, [form.bank_bin, form.bank_account_no]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(form);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (
+      !window.confirm(
+        'Khôi phục dữ liệu mẫu sẽ ghi đè toàn bộ file CSV hiện tại trong thư mục ./data. Bạn chắc chắn muốn tiếp tục?'
+      )
+    ) {
+      return;
+    }
+    setResetting(true);
+    try {
+      await onResetDemo();
+      onClose();
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleTestCupsPrint = async () => {
+    setTestingCups(true);
+    setCupsFeedback(null);
+    try {
+      const res = await api.printSampleCups(form.cups_printer_name || undefined);
+      setCupsFeedback({
+        ok: true,
+        message: `Đã gửi in thử tới ${res.printer} (${res.jobId}, dài ${res.heightMm}mm).`,
+      });
+    } catch (err) {
+      setCupsFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Không thể in thử qua CUPS.',
+      });
+    } finally {
+      setTestingCups(false);
+    }
+  };
+
+  const isCustomPrinter =
+    manualPrinter ||
+    (Boolean(form.cups_printer_name) &&
+      !printers.some((p) => p.name === form.cups_printer_name));
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">Cài đặt cửa hàng &amp; VietQR</h2>
+            <p className="text-xs text-slate-500">
+              Dữ liệu được lưu tự động thành file CSV (UTF-8 BOM) trong thư mục <code className="font-mono font-semibold text-slate-700">./data/</code> để mở trực tiếp bằng Excel.
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-semibold text-slate-700">
+                Tên cửa hàng
+              </label>
+              <input
+                type="text"
+                required
+                value={form.store_name}
+                onChange={(e) => setForm({ ...form, store_name: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-semibold text-slate-700">
+                Số điện thoại
+              </label>
+              <input
+                type="text"
+                value={form.store_phone}
+                onChange={(e) => setForm({ ...form, store_phone: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-sm font-semibold text-slate-700">
+                Địa chỉ (in trên hóa đơn K58)
+              </label>
+              <input
+                type="text"
+                value={form.store_address}
+                onChange={(e) => setForm({ ...form, store_address: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-sm font-semibold text-slate-700">
+                Lời cảm ơn cuối hóa đơn
+              </label>
+              <input
+                type="text"
+                value={form.receipt_footer}
+                onChange={(e) => setForm({ ...form, receipt_footer: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <input
+              type="checkbox"
+              checked={form.auto_print_k58}
+              onChange={(e) => setForm({ ...form, auto_print_k58: e.target.checked })}
+              className="h-5 w-5 rounded accent-emerald-600"
+            />
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                Tự động mở hộp thoại in K58 ngay sau khi thanh toán
+              </div>
+              <div className="text-xs text-slate-500">
+                Bật tùy chọn này nếu máy tính nối trực tiếp với máy in nhiệt 58mm.
+              </div>
+            </div>
+          </label>
+
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Cấu hình In thẳng máy in nhiệt (CUPS)
+              </h3>
+              <button
+                type="button"
+                onClick={handleTestCupsPrint}
+                disabled={testingCups}
+                className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {testingCups ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Printer className="h-3.5 w-3.5" />
+                )}
+                {testingCups ? 'Đang in thử...' : 'In thử K58 (CUPS)'}
+              </button>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <input
+                type="checkbox"
+                checked={form.direct_cups_print}
+                onChange={(e) => setForm({ ...form, direct_cups_print: e.target.checked })}
+                className="h-5 w-5 rounded accent-emerald-600"
+              />
+              <span className="text-sm font-semibold text-slate-800">
+                Tự động / ưu tiên in thẳng qua CUPS (khít chiều dài, không mở hộp thoại trình duyệt)
+              </span>
+            </label>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Máy in CUPS (để trống để tự chọn máy in mặc định)
+              </label>
+              <div className="flex items-center gap-2">
+                <select
+                  value={isCustomPrinter ? '__manual__' : form.cups_printer_name}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__manual__') {
+                      setManualPrinter(true);
+                    } else {
+                      setManualPrinter(false);
+                      setForm({ ...form, cups_printer_name: val });
+                    }
+                  }}
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="">-- Tự động chọn máy in mặc định / đầu tiên --</option>
+                  {printers.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name} ({p.isDefault ? 'Mặc định' : p.status})
+                    </option>
+                  ))}
+                  <option value="__manual__">Nhập tên máy in thủ công...</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={loadPrinters}
+                  disabled={loadingPrinters}
+                  title="Làm mới danh sách máy in CUPS"
+                  className="rounded-xl border border-slate-300 p-2.5 text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loadingPrinters ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              {isCustomPrinter && (
+                <input
+                  type="text"
+                  value={form.cups_printer_name}
+                  onChange={(e) => setForm({ ...form, cups_printer_name: e.target.value })}
+                  placeholder="Nhập tên hàng đợi máy in CUPS (VD: Xprinter_POS-58)"
+                  className="mt-2 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                />
+              )}
+            </div>
+
+            {cupsFeedback && (
+              <div
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                  cupsFeedback.ok
+                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border border-rose-200 bg-rose-50 text-rose-700'
+                }`}
+              >
+                {cupsFeedback.message}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4">
+            <h3 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-700">
+              Cấu hình tài khoản VietQR (Chuyển khoản)
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Ngân hàng
+                  </label>
+                  <select
+                    value={form.bank_bin}
+                    onChange={(e) => setForm({ ...form, bank_bin: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                  >
+                    <option value="">-- Chọn ngân hàng --</option>
+                    {VIETNAM_BANKS.map((b) => (
+                      <option key={b.bin} value={b.bin}>
+                        {b.shortName} - {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Số tài khoản
+                  </label>
+                  <input
+                    type="text"
+                    value={form.bank_account_no}
+                    onChange={(e) => setForm({ ...form, bank_account_no: e.target.value })}
+                    placeholder="VD: 0909888666"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Tên chủ tài khoản (Không dấu)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.bank_account_name}
+                    onChange={(e) =>
+                      setForm({ ...form, bank_account_name: e.target.value.toUpperCase() })
+                    }
+                    placeholder="NGUYEN MINH ANH"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+                {qrPreview ? (
+                  <img src={qrPreview} alt="VietQR Preview" className="h-32 w-32" />
+                ) : null}
+                <span className="mt-1 text-center text-[11px] font-medium text-slate-500">
+                  Xem trước mã QR (50.000 ₫)
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={resetting}
+              className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" />
+              {resetting ? 'Đang khôi phục...' : 'Khôi phục dữ liệu mẫu'}
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'Đang lưu...' : 'Lưu cài đặt'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
