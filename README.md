@@ -131,6 +131,16 @@ Chạy kiểm thử tự động:
 npm test
 ```
 
+### Đóng gói ứng dụng Desktop (Electron — Linux & Windows)
+Workflow GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) tự động kiểm thử và đóng gói cho **Linux** (`.AppImage`, `.tar.gz`) và **Windows** (`.exe` NSIS installer & `.zip` portable) khi push lên `main` hoặc tạo tag `v*`. Dữ liệu CSV của bản desktop được lưu trong thư mục dữ liệu người dùng (`userData/data/`).
+
+Đóng gói thủ công trên máy:
+
+```bash
+npm run dist:linux   # Linux AppImage + tar.gz
+npm run dist:win     # Windows NSIS exe + zip
+```
+
 ---
 
 ## Hướng dẫn cấu hình máy in nhiệt K58 (Xprinter XP-58)

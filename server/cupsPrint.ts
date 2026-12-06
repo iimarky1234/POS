@@ -10,8 +10,17 @@ import type { Order, StoreSettings } from '../shared/types.ts';
 import { buildVietQRPayload } from '../shared/vietqr.ts';
 
 const execFileAsync = promisify(execFile);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const RENDER_SCRIPT_PATH = path.resolve(__dirname, 'render_k58.py');
+
+function getRenderScriptPath(): string {
+  if (process.env.POS_RENDER_SCRIPT_PATH) {
+    return process.env.POS_RENDER_SCRIPT_PATH;
+  }
+  const currentDir =
+    typeof __dirname !== 'undefined'
+      ? __dirname
+      : path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, 'render_k58.py');
+}
 
 export interface CupsPrinterInfo {
   name: string;
@@ -124,7 +133,7 @@ export async function renderOrderPdf(
 
     const { stdout } = await execFileAsync(
       'python3',
-      [RENDER_SCRIPT_PATH, payloadPath, outPdfPath],
+      [getRenderScriptPath(), payloadPath, outPdfPath],
       { timeout: 15000 }
     );
     const parsed = JSON.parse(stdout.trim()) as {

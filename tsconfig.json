@@ -15,5 +15,5 @@
     "noUnusedParameters": false,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "server", "shared"]
+  "include": ["src", "server", "shared", "electron"]
 }

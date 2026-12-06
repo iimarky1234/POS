@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import fs from 'node:fs';
+import type http from 'node:http';
 import path from 'node:path';
 import { lookupBarcode } from './barcodeLookup.ts';
 import {
@@ -319,18 +320,64 @@ app.post('/api/data/reset', async (_req, res) => {
   }
 });
 
-const distDir = path.resolve(process.cwd(), 'dist');
-if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
-  app.get('/{*splat}', (_req, res) => {
-    res.sendFile(path.join(distDir, 'index.html'));
-  });
+export interface StartServerOptions {
+  port?: number;
+  host?: string;
+  distDir?: string;
+  dataDir?: string;
+  serveStatic?: boolean;
 }
 
-const PORT = Number(process.env.PORT) || 3001;
+export async function startPosServer(
+  options: StartServerOptions = {}
+): Promise<{ port: number; server: http.Server; close: () => Promise<void> }> {
+  if (options.dataDir) {
+    process.env.POS_DATA_DIR = options.dataDir;
+  }
 
-ensureInitialized().then(() => {
-  app.listen(PORT, () => {
-    console.log(`[Tạp Hóa POS] API server đang chạy tại http://localhost:${PORT}`);
+  const distDir = options.distDir || path.resolve(process.cwd(), 'dist');
+  const shouldServeStatic =
+    options.serveStatic ?? process.env.NODE_ENV === 'production';
+
+  const runtimeApp = express();
+  runtimeApp.use(app);
+
+  if (shouldServeStatic && fs.existsSync(distDir)) {
+    runtimeApp.use(express.static(distDir));
+    runtimeApp.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  await ensureInitialized();
+
+  const port = options.port ?? (Number(process.env.PORT) || 3001);
+  const host = options.host || '127.0.0.1';
+
+  const server = await new Promise<http.Server>((resolve, reject) => {
+    const srv = runtimeApp.listen(port, host, () => resolve(srv));
+    srv.on('error', reject);
   });
-});
+
+  const address = server.address();
+  const actualPort =
+    address && typeof address === 'object' ? address.port : port;
+
+  return {
+    port: actualPort,
+    server,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
+
+if (process.env.POS_ELECTRON !== '1') {
+  startPosServer({
+    port: Number(process.env.PORT) || 3001,
+    host: process.env.HOST || '0.0.0.0',
+  }).then(({ port }) => {
+    console.log(`[Tạp Hóa POS] API server đang chạy tại http://localhost:${port}`);
+  });
+}

@@ -2,12 +2,18 @@
   "name": "tap-hoa-pos",
   "private": true,
   "version": "1.0.0",
+  "description": "POS & Quản lý kho cho Cửa hàng tạp hóa Việt Nam",
+  "author": "iimarky1234",
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "node ./node_modules/tsx/dist/cli.mjs watch server/index.ts",
     "dev:client": "node ./node_modules/vite/bin/vite.js",
     "build": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "dist:linux": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz",
+    "dist:win": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip",
     "start": "NODE_ENV=production node ./node_modules/tsx/dist/cli.mjs server/index.ts",
     "test": "node ./node_modules/vitest/vitest.mjs run"
   },
@@ -30,10 +36,49 @@
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^3.1.3"
+  },
+  "build": {
+    "appId": "vn.taphoa.pos",
+    "productName": "Tap Hoa POS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server/render_k58.py",
+        "to": "render_k58.py"
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Office",
+      "executableName": "tap-hoa-pos"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }
