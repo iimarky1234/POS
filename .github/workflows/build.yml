@@ -106,5 +106,6 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             artifacts/tap-hoa-pos-linux/* \
             artifacts/tap-hoa-pos-windows/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "Tạp Hóa POS ${GITHUB_REF_NAME}" \
             --generate-notes
