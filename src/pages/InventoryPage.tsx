@@ -109,6 +109,25 @@ export function InventoryPage({
   }, [initialFilter]);
 
   useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F4' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        if (
+          !editingProduct &&
+          !stockInTarget &&
+          !adjustTarget &&
+          !showImportModal &&
+          !document.querySelector('.fixed.inset-0.z-50')
+        ) {
+          setEditingProduct('new');
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingProduct, stockInTarget, adjustTarget, showImportModal]);
+
+  useEffect(() => {
     if (tab === 'logs') {
       setLoadingLogs(true);
       api
@@ -217,10 +236,11 @@ export function InventoryPage({
           </a>
           <button
             onClick={() => setEditingProduct('new')}
+            title="Thêm sản phẩm mới (Phím tắt: F4)"
             className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700"
           >
             <Plus className="h-4 w-4" />
-            Thêm sản phẩm
+            Thêm sản phẩm (F4)
           </button>
         </div>
       </div>

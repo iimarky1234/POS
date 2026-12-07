@@ -162,11 +162,14 @@ npm run dist:win     # Windows NSIS exe + zip
 
 ---
 
-## Phím tắt tại quầy (`Bán hàng`)
+## Phím tắt
 
-- **`F2`:** Focus ngay vào ô tìm kiếm / quét mã vạch
-- **`F9`:** Mở hộp thoại Thanh toán đơn hàng hiện tại
-- **`Enter`** *(trong ô mã vạch khi thêm sản phẩm)*: Tự động tra cứu thông tin sản phẩm từ mã vạch
+- **Tại quầy (`Bán hàng`):**
+  - **`F2`:** Focus ngay vào ô tìm kiếm / quét mã vạch
+  - **`F9`:** Mở hộp thoại Thanh toán đơn hàng hiện tại
+- **Tại kho (`Kho hàng`):**
+  - **`F4`:** Mở nhanh bảng **Thêm sản phẩm mới**
+  - **`Enter`** *(trong ô mã vạch)*: Tự động tra cứu thông tin sản phẩm từ mã vạch
 
 ---
 
