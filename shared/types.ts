@@ -136,6 +136,7 @@ export interface Order {
 }
 
 export type SearchProvider = 'auto' | 'serper' | 'google_cse' | 'openfacts';
+export type UiScale = 'small' | 'medium' | 'large';
 
 export interface StoreSettings {
   store_name: string;
@@ -152,6 +153,7 @@ export interface StoreSettings {
   serper_api_key: string;
   google_cse_api_key: string;
   google_cse_cx: string;
+  ui_scale: UiScale;
 }
 
 export interface DashboardSummary {

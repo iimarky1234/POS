@@ -934,7 +934,7 @@ function ProductFormModal({
               )}
               {lookupCandidates.length > 1 && (
                 <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase text-slate-500">
+                  <div className="text-[0.6875rem] font-bold uppercase text-slate-500">
                     Chọn kết quả Google khác nếu tên trên chưa chuẩn:
                   </div>
                   {lookupCandidates.map((cand, i) => (

@@ -809,6 +809,7 @@ export function buildSeedData() {
     serper_api_key: '',
     google_cse_api_key: '',
     google_cse_cx: '',
+    ui_scale: 'medium',
   };
 
   return {

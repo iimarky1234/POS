@@ -333,6 +333,10 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
       ? provider
       : 'auto';
 
+  const rawScale = map.ui_scale;
+  const ui_scale: StoreSettings['ui_scale'] =
+    rawScale === 'small' || rawScale === 'large' ? rawScale : 'medium';
+
   return {
     store_name: map.store_name || 'Tạp Hóa Minh Anh',
     store_address: map.store_address || '128 Nguyễn Trãi, P.3, Q.5, TP.HCM',
@@ -348,6 +352,7 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
     serper_api_key: map.serper_api_key || '',
     google_cse_api_key: map.google_cse_api_key || '',
     google_cse_cx: map.google_cse_cx || '',
+    ui_scale,
   };
 }
 
@@ -458,7 +463,15 @@ export async function updateSettings(partial: Partial<StoreSettings>): Promise<S
   await ensureInitialized();
   return withWriteLock(async () => {
     const current = parseSettings(await readCsvFile(fileFor('settings')));
-    const next: StoreSettings = { ...current, ...partial };
+    const nextUiScale: StoreSettings['ui_scale'] =
+      partial.ui_scale !== undefined
+        ? partial.ui_scale === 'small' ||
+          partial.ui_scale === 'medium' ||
+          partial.ui_scale === 'large'
+          ? partial.ui_scale
+          : current.ui_scale || 'medium'
+        : current.ui_scale;
+    const next: StoreSettings = { ...current, ...partial, ui_scale: nextUiScale };
     await writeCsvAtomic(fileFor('settings'), HEADERS.settings, serializeSettings(next));
     return next;
   });

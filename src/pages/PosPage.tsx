@@ -14,7 +14,9 @@ import {
   daysUntilExpiry,
   formatQty,
   formatVND,
+  isValidQtyDraft,
   normalizeVi,
+  parsePositiveQtyDraft,
   roundQty,
   roundVND,
 } from '../../shared/format.ts';
@@ -335,8 +337,15 @@ export function PosPage({
     return map;
   }, [activeCart.items]);
 
+  const productGridClass =
+    settings.ui_scale === 'large'
+      ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2'
+      : settings.ui_scale === 'small'
+        ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4'
+        : 'grid grid-cols-2 gap-3 sm:grid-cols-3';
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-84px)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-5.5rem)]">
       {/* Left: Search + Categories + Product Grid */}
       <div className="flex flex-col gap-3 lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
         {/* Barcode / Search Input */}
@@ -403,7 +412,7 @@ export function PosPage({
               <p className="text-sm">Thử gõ từ khóa khác hoặc bấm Xóa tìm kiếm</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className={productGridClass}>
               {filteredProducts.map((p) => {
                 const expDays = daysUntilExpiry(p.nearest_expiry_date);
                 const isExpiring = expDays !== null && expDays <= 30;
@@ -422,7 +431,7 @@ export function PosPage({
                         addToCart(p, p.base_unit, 1);
                       }
                     }}
-                    className={`group flex min-h-[136px] cursor-pointer flex-col justify-between rounded-2xl border-2 bg-white p-3.5 shadow-sm transition active:scale-[0.98] ${
+                    className={`group flex min-h-[8.5rem] cursor-pointer flex-col justify-between rounded-2xl border-2 bg-white p-3.5 shadow-sm transition active:scale-[0.98] ${
                       isExpiring
                         ? 'border-rose-300 hover:border-rose-500'
                         : isNegative
@@ -440,7 +449,7 @@ export function PosPage({
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         <span
-                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                          className={`rounded-md px-1.5 py-0.5 text-[0.6875rem] font-bold ${
                             isNegative
                               ? 'bg-orange-100 text-orange-800'
                               : isLow
@@ -451,7 +460,7 @@ export function PosPage({
                           Tồn: {formatQty(p.current_stock)} {p.base_unit}
                         </span>
                         {isExpiring && expDays !== null && (
-                          <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700">
+                          <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[0.6875rem] font-bold text-rose-700">
                             {expDays <= 0 ? 'Hết hạn!' : `HSD ${expDays}n`}
                           </span>
                         )}
@@ -463,7 +472,7 @@ export function PosPage({
                         <div className="text-base font-extrabold text-emerald-700 tabular-nums">
                           {formatVND(p.sell_price)}
                         </div>
-                        <div className="text-[11px] font-medium text-slate-500">
+                        <div className="text-[0.6875rem] font-medium text-slate-500">
                           / {p.base_unit}
                           {p.units.length > 0 && ` (+${p.units.length} ĐV)`}
                         </div>
@@ -618,15 +627,10 @@ export function PosPage({
                       >
                         <Minus className="h-4 w-4" />
                       </button>
-                      <input
-                        type="number"
-                        step={item.allow_decimal ? '0.1' : '1'}
-                        min="0.01"
-                        value={item.quantity}
-                        onChange={(e) =>
-                          updateItemQty(item.key, Math.max(0, Number(e.target.value) || 0))
-                        }
-                        className="h-10 w-16 rounded-lg border border-slate-300 bg-white text-center text-base font-extrabold text-slate-900 tabular-nums"
+                      <CartQtyInput
+                        quantity={item.quantity}
+                        allowDecimal={item.allow_decimal}
+                        onCommit={(nextQty) => updateItemQty(item.key, nextQty)}
                       />
                       <button
                         type="button"
@@ -758,5 +762,81 @@ export function PosPage({
         />
       )}
     </div>
+  );
+}
+
+function CartQtyInput({
+  quantity,
+  allowDecimal,
+  onCommit,
+}: {
+  quantity: number;
+  allowDecimal: boolean;
+  onCommit: (nextQty: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => formatQty(quantity));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatQty(quantity));
+    }
+  }, [quantity, focused]);
+
+  const commitOrRevert = (raw: string) => {
+    const parsed = parsePositiveQtyDraft(raw, allowDecimal);
+    if (parsed !== null) {
+      onCommit(parsed);
+      setDraft(formatQty(parsed));
+    } else {
+      setDraft(formatQty(quantity));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      aria-label="Số lượng"
+      value={draft}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        if (!isValidQtyDraft(next, allowDecimal)) return;
+        setDraft(next);
+        const parsed = parsePositiveQtyDraft(next, allowDecimal);
+        if (parsed !== null) {
+          onCommit(parsed);
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commitOrRevert(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setDraft(formatQty(quantity));
+          e.currentTarget.blur();
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const step = allowDecimal ? 0.1 : 1;
+          const min = allowDecimal ? 0.1 : 1;
+          const base = parsePositiveQtyDraft(draft, allowDecimal) ?? quantity;
+          const nextVal = roundQty(
+            Math.max(min, base + (e.key === 'ArrowUp' ? step : -step))
+          );
+          onCommit(nextVal);
+          setDraft(formatQty(nextVal));
+        }
+      }}
+      className="h-10 w-20 rounded-lg border border-slate-300 bg-white px-2 text-center text-base font-extrabold text-slate-900 tabular-nums focus:border-emerald-600 focus:outline-none"
+    />
   );
 }

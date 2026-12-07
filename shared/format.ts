@@ -21,6 +21,22 @@ export function formatQty(qty: number): string {
   return rounded.toString();
 }
 
+export function isValidQtyDraft(raw: string, allowDecimal: boolean): boolean {
+  return allowDecimal ? /^\d*[.,]?\d*$/.test(raw) : /^\d*$/.test(raw);
+}
+
+export function parsePositiveQtyDraft(raw: string, allowDecimal: boolean): number | null {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!cleaned || cleaned === '.') return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (!allowDecimal) {
+    return Math.max(1, Math.round(num));
+  }
+  const rounded = roundQty(num);
+  return rounded > 0 ? rounded : null;
+}
+
 export function formatDateTimeVN(iso: string): string {
   if (!iso) return '';
   const date = new Date(iso);

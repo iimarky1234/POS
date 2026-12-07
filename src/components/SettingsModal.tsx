@@ -179,6 +179,40 @@ export function SettingsModal({
             </div>
           </div>
 
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Cỡ hiển thị giao diện (cho người dùng lớn tuổi)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Chọn kích thước chữ, nút bấm và khoảng cách ô phù hợp (mục Lớn giúp dễ nhìn và dễ bấm hơn).
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: 'small', title: 'Nhỏ', desc: 'Gọn, nhiều món hơn' },
+                  { value: 'medium', title: 'Vừa', desc: 'Mặc định cân đối' },
+                  { value: 'large', title: 'Lớn', desc: 'Chữ & nút to, dễ đọc' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setForm({ ...form, ui_scale: opt.value })}
+                  className={`rounded-xl border-2 px-3 py-2.5 text-left transition ${
+                    form.ui_scale === opt.value
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="text-sm font-extrabold">{opt.title}</div>
+                  <div className="text-xs text-slate-500">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <input
               type="checkbox"
@@ -342,7 +376,7 @@ export function SettingsModal({
                 {qrPreview ? (
                   <img src={qrPreview} alt="VietQR Preview" className="h-32 w-32" />
                 ) : null}
-                <span className="mt-1 text-center text-[11px] font-medium text-slate-500">
+                <span className="mt-1 text-center text-[0.6875rem] font-medium text-slate-500">
                   Xem trước mã QR (50.000 ₫)
                 </span>
               </div>

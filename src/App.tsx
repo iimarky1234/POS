@@ -14,6 +14,7 @@ import type {
   Order,
   ProductWithDetails,
   StoreSettings,
+  UiScale,
 } from '../shared/types.ts';
 import { api } from './api.ts';
 import { ReceiptK58 } from './components/ReceiptK58.tsx';
@@ -26,6 +27,20 @@ import { OrdersPage } from './pages/OrdersPage.tsx';
 import { PosPage } from './pages/PosPage.tsx';
 
 type NavTab = 'pos' | 'inventory' | 'debt' | 'orders' | 'dashboard';
+
+const UI_SCALE_STORAGE_KEY = 'pos_ui_scale';
+
+function getInitialUiScale(): UiScale {
+  try {
+    const saved = localStorage.getItem(UI_SCALE_STORAGE_KEY);
+    if (saved === 'small' || saved === 'medium' || saved === 'large') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'medium';
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('pos');
@@ -49,6 +64,7 @@ export function App() {
     serper_api_key: '',
     google_cse_api_key: '',
     google_cse_cx: '',
+    ui_scale: getInitialUiScale(),
   });
   const [loading, setLoading] = useState(true);
   const [dataDir, setDataDir] = useState<string>('');
@@ -90,6 +106,27 @@ export function App() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    document.documentElement.dataset.uiScale = settings.ui_scale;
+    try {
+      localStorage.setItem(UI_SCALE_STORAGE_KEY, settings.ui_scale);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [settings.ui_scale]);
+
+  const handleChangeUiScale = useCallback(
+    async (nextScale: UiScale) => {
+      setSettings((prev) => ({ ...prev, ui_scale: nextScale }));
+      try {
+        await api.updateSettings({ ui_scale: nextScale });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Không thể lưu cỡ hiển thị.');
+      }
+    },
+    [showToast]
+  );
 
   const triggerPrintK58 = useCallback((order: Order) => {
     setPrintOrder(order);
@@ -138,7 +175,7 @@ export function App() {
                 <div className="text-base font-extrabold leading-tight text-slate-900">
                   {settings.store_name}
                 </div>
-                <div className="text-[11px] font-semibold text-emerald-700">
+                <div className="text-[0.6875rem] font-semibold text-emerald-700">
                   POS &amp; Kho Tạp Hóa (CSV Excel)
                 </div>
               </div>
@@ -172,7 +209,7 @@ export function App() {
                 Kho hàng
                 {alertCount > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-extrabold ${
+                    className={`rounded-full px-1.5 py-0.5 text-[0.6875rem] font-extrabold ${
                       activeTab === 'inventory'
                         ? 'bg-white text-emerald-700'
                         : 'bg-rose-100 text-rose-700'
@@ -195,7 +232,7 @@ export function App() {
                 Sổ nợ
                 {totalDebt > 0 && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                    className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-extrabold tabular-nums ${
                       activeTab === 'debt'
                         ? 'bg-white text-emerald-700'
                         : 'bg-amber-100 text-amber-900'
@@ -232,6 +269,34 @@ export function App() {
             </nav>
 
             <div className="flex items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="Cỡ hiển thị giao diện"
+                title="Đổi kích thước chữ & nút bấm"
+                className="flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5"
+              >
+                {(
+                  [
+                    { value: 'small', label: 'Nhỏ' },
+                    { value: 'medium', label: 'Vừa' },
+                    { value: 'large', label: 'Lớn' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleChangeUiScale(opt.value)}
+                    aria-pressed={settings.ui_scale === opt.value}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition ${
+                      settings.ui_scale === opt.value
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <button
                 onClick={loadAll}
                 title="Tải lại từ file CSV"

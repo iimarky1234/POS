@@ -110,7 +110,7 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
                       <div className="flex items-center gap-2">
                         <span className="font-extrabold text-slate-900">{o.order_code}</span>
                         <span
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                          className={`rounded-md px-2 py-0.5 text-[0.6875rem] font-bold ${
                             o.status === 'voided'
                               ? 'bg-rose-100 text-rose-700'
                               : o.payment_method === 'debt'

@@ -152,7 +152,7 @@ export function DebtPage({
 
                     <div className="flex items-center gap-3">
                       <div className="text-right">
-                        <div className="text-[11px] font-bold uppercase text-slate-400">Dư nợ</div>
+                        <div className="text-[0.6875rem] font-bold uppercase text-slate-400">Dư nợ</div>
                         <div
                           className={`text-xl font-extrabold tabular-nums ${
                             c.total_debt > 0 ? 'text-rose-700' : 'text-emerald-700'
@@ -252,7 +252,7 @@ export function DebtPage({
                           {t.type === 'credit_sale' ? '+' : '-'}
                           {formatVND(t.amount)}
                         </div>
-                        <div className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                        <div className="text-[0.6875rem] font-semibold text-slate-500 tabular-nums">
                           Còn nợ: {formatVND(t.balance_after)}
                         </div>
                       </div>

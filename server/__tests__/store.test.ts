@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   formatDateTimeVN,
   formatVND,
+  isValidQtyDraft,
   normalizeVi,
+  parsePositiveQtyDraft,
 } from '../../shared/format.ts';
 import { buildVietQRPayload, crc16CcittFalse } from '../../shared/vietqr.ts';
 import type { Order } from '../../shared/types.ts';
@@ -445,5 +447,32 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     const reloaded = await getSettings();
     expect(reloaded.serper_api_key).toBe('test-serper-key');
     expect(reloaded.google_cse_cx).toBe('test-cx');
+  });
+
+  it('validates cart quantity drafts safely without zeroing items and persists ui_scale', async () => {
+    expect(isValidQtyDraft('', false)).toBe(true);
+    expect(isValidQtyDraft('12', false)).toBe(true);
+    expect(isValidQtyDraft('1.5', false)).toBe(false);
+    expect(isValidQtyDraft('abc', true)).toBe(false);
+    expect(isValidQtyDraft('0.', true)).toBe(true);
+    expect(isValidQtyDraft('0,5', true)).toBe(true);
+
+    expect(parsePositiveQtyDraft('', false)).toBeNull();
+    expect(parsePositiveQtyDraft('0', false)).toBeNull();
+    expect(parsePositiveQtyDraft('0.', true)).toBeNull();
+    expect(parsePositiveQtyDraft('0,5', true)).toBe(0.5);
+    expect(parsePositiveQtyDraft('12', false)).toBe(12);
+
+    const initial = await getSettings();
+    expect(initial.ui_scale).toBe('medium');
+
+    await updateSettings({ ui_scale: 'large' });
+    expect((await getSettings()).ui_scale).toBe('large');
+
+    await updateSettings({ ui_scale: 'small' });
+    expect((await getSettings()).ui_scale).toBe('small');
+
+    await updateSettings({ ui_scale: 'invalid' as never });
+    expect((await getSettings()).ui_scale).toBe('small');
   });
 });
