@@ -22,6 +22,7 @@ import {
   exportCsvResource,
   getCustomerDebtTransactions,
   getCustomers,
+  getDataDir,
   getDashboardSummary,
   getOrdersWithItems,
   getProductsWithDetails,
@@ -47,7 +48,7 @@ function handleError(res: express.Response, err: unknown) {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString() });
+  res.json({ ok: true, time: new Date().toISOString(), data_dir: getDataDir() });
 });
 
 app.get('/api/bootstrap', async (_req, res) => {
@@ -58,7 +59,7 @@ app.get('/api/bootstrap', async (_req, res) => {
       getOrdersWithItems(),
       getSettings(),
     ]);
-    res.json({ products, customers, orders, settings });
+    res.json({ products, customers, orders, settings, data_dir: getDataDir() });
   } catch (err) {
     handleError(res, err);
   }
@@ -82,7 +83,8 @@ app.post('/api/products', async (req, res) => {
 
 app.get('/api/barcode-lookup/:barcode', async (req, res) => {
   try {
-    res.json(await lookupBarcode(req.params.barcode));
+    const settings = await getSettings();
+    res.json(await lookupBarcode(req.params.barcode, settings));
   } catch (err) {
     handleError(res, err);
   }
@@ -314,7 +316,7 @@ app.post('/api/data/reset', async (_req, res) => {
       getOrdersWithItems(),
       getSettings(),
     ]);
-    res.json({ products, customers, orders, settings });
+    res.json({ products, customers, orders, settings, data_dir: getDataDir() });
   } catch (err) {
     handleError(res, err);
   }

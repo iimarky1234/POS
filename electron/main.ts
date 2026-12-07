@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, shell } from 'electron';
 import path from 'node:path';
 import type { startPosServer as StartPosServerType } from '../server/index.ts';
+import { resolveElectronDataDir } from './dataDir.ts';
 
 process.env.POS_ELECTRON = '1';
 
@@ -20,7 +21,21 @@ app.on('second-instance', () => {
 });
 
 async function createAppWindow() {
-  const dataDir = path.join(app.getPath('userData'), 'data');
+  let documentsPath: string | undefined;
+  try {
+    documentsPath = app.getPath('documents');
+  } catch {
+    documentsPath = undefined;
+  }
+
+  const dataDir = resolveElectronDataDir({
+    env: process.env,
+    isPackaged: app.isPackaged,
+    exePath: app.getPath('exe'),
+    cwd: process.cwd(),
+    documentsPath,
+    userDataPath: app.getPath('userData'),
+  });
   const distDir = path.resolve(__dirname, '..', 'dist');
   const renderScriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'render_k58.py')

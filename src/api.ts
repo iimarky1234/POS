@@ -32,6 +32,7 @@ export interface BootstrapResponse {
   customers: Customer[];
   orders: Order[];
   settings: StoreSettings;
+  data_dir?: string;
 }
 
 export const api = {

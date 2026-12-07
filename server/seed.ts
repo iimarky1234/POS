@@ -805,6 +805,10 @@ export function buildSeedData() {
     bank_bin: '970422',
     bank_account_no: '0909888666',
     bank_account_name: 'NGUYEN MINH ANH',
+    search_provider: 'auto',
+    serper_api_key: '',
+    google_cse_api_key: '',
+    google_cse_cx: '',
   };
 
   return {

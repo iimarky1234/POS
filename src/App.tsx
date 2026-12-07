@@ -45,8 +45,13 @@ export function App() {
     bank_bin: '970422',
     bank_account_no: '',
     bank_account_name: '',
+    search_provider: 'auto',
+    serper_api_key: '',
+    google_cse_api_key: '',
+    google_cse_cx: '',
   });
   const [loading, setLoading] = useState(true);
+  const [dataDir, setDataDir] = useState<string>('');
   const [toast, setToast] = useState<string>('');
   const [showSettings, setShowSettings] = useState(false);
 
@@ -74,6 +79,7 @@ export function App() {
       setCustomers(data.customers);
       setOrders(data.orders);
       setSettings(data.settings);
+      if (data.data_dir) setDataDir(data.data_dir);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
     } finally {
@@ -399,6 +405,7 @@ export function App() {
         {showSettings && (
           <SettingsModal
             settings={settings}
+            dataDir={dataDir}
             onSave={async (next) => {
               const updated = await api.updateSettings(next);
               setSettings(updated);
@@ -410,6 +417,7 @@ export function App() {
               setCustomers(data.customers);
               setOrders(data.orders);
               setSettings(data.settings);
+              if (data.data_dir) setDataDir(data.data_dir);
               showToast('Đã khôi phục dữ liệu mẫu.');
             }}
             onClose={() => setShowSettings(false)}

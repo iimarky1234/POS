@@ -9,7 +9,13 @@ import {
 } from '../../shared/format.ts';
 import { buildVietQRPayload, crc16CcittFalse } from '../../shared/vietqr.ts';
 import type { Order } from '../../shared/types.ts';
-import { mapExternalProduct, mapUpcItemDbProduct } from '../barcodeLookup.ts';
+import {
+  cleanSearchTitle,
+  extractVndPrice,
+  mapExternalProduct,
+  mapGoogleSearchResults,
+  mapUpcItemDbProduct,
+} from '../barcodeLookup.ts';
 import { parseCsv, stringifyCsv, UTF8_BOM } from '../csv.ts';
 import { renderOrderPdf } from '../cupsPrint.ts';
 import {
@@ -390,5 +396,54 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
 
     const afterTxns = await getCustomerDebtTransactions('cust_01');
     expect(afterTxns.length).toBe(0);
+  });
+
+  it('cleans Google Search barcode titles, extracts VND prices, and persists search settings', async () => {
+    expect(extractVndPrice('Giá bán 12.500đ tại Bách Hóa Xanh')).toBe(12500);
+    expect(extractVndPrice('8934563138165 - Giá tham khảo 4.500 ₫')).toBe(4500);
+    expect(extractVndPrice('Mã vạch 8934563138165 không có giá')).toBeUndefined();
+
+    expect(
+      cleanSearchTitle(
+        '8934563138165 - Mì Hảo Hảo Tôm Chua Cay gói 75g - Bách Hóa Xanh',
+        '8934563138165'
+      )
+    ).toBe('Mì Hảo Hảo Tôm Chua Cay gói 75g');
+
+    const mapped = mapGoogleSearchResults(
+      '8934588062117',
+      [
+        {
+          title: 'Nước tăng lực Sting hương dâu lon 330ml - WinMart',
+          snippet: 'Mua Nước tăng lực Sting hương dâu lon 330ml giá chỉ 11.500đ giao nhanh.',
+          url: 'https://winmart.vn/sting',
+        },
+        {
+          title: 'Thùng 24 lon Sting Dâu 330ml | Shopee Việt Nam',
+          snippet: 'Giá ưu đãi 235.000 ₫',
+          url: 'https://shopee.vn/sting',
+        },
+      ],
+      'serper'
+    );
+
+    expect(mapped.found).toBe(true);
+    expect(mapped.source).toBe('serper');
+    expect(mapped.name).toBe('Nước tăng lực Sting hương dâu lon 330ml');
+    expect(mapped.category).toBe('Đồ uống');
+    expect(mapped.base_unit).toBe('Lon');
+    expect(mapped.suggested_price).toBe(11500);
+    expect(mapped.candidates?.length).toBe(2);
+
+    const updated = await updateSettings({
+      search_provider: 'serper',
+      serper_api_key: 'test-serper-key',
+      google_cse_api_key: 'test-cse-key',
+      google_cse_cx: 'test-cx',
+    });
+    expect(updated.search_provider).toBe('serper');
+    const reloaded = await getSettings();
+    expect(reloaded.serper_api_key).toBe('test-serper-key');
+    expect(reloaded.google_cse_cx).toBe('test-cx');
   });
 });

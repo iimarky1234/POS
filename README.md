@@ -132,7 +132,7 @@ npm test
 ```
 
 ### Đóng gói ứng dụng Desktop (Electron — Linux & Windows)
-Workflow GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) tự động kiểm thử và đóng gói cho **Linux** (`.AppImage`, `.tar.gz`) và **Windows** (`.exe` NSIS installer & `.zip` portable) khi push lên `main` hoặc tạo tag `v*`. Dữ liệu CSV của bản desktop được lưu trong thư mục dữ liệu người dùng (`userData/data/`).
+Workflow GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) tự động kiểm thử và đóng gói cho **Linux** (`.AppImage`, `.tar.gz`) và **Windows** (`.exe` NSIS installer & `.zip` portable) khi push lên `main` hoặc tạo tag `v*`. Dữ liệu CSV của bản desktop `.AppImage` / `.exe` được tạo và lưu ở thư mục `data/` bên ngoài ngay cạnh file chương trình (nếu thư mục cài đặt chỉ đọc sẽ tự chuyển sang `Documents/TapHoaPOS/data`, hoặc cấu hình qua biến môi trường `POS_DATA_DIR`).
 
 Đóng gói thủ công trên máy:
 

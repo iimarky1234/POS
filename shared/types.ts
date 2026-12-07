@@ -135,6 +135,8 @@ export interface Order {
   items?: OrderItem[];
 }
 
+export type SearchProvider = 'auto' | 'serper' | 'google_cse' | 'openfacts';
+
 export interface StoreSettings {
   store_name: string;
   store_address: string;
@@ -146,6 +148,10 @@ export interface StoreSettings {
   bank_bin: string;
   bank_account_no: string;
   bank_account_name: string;
+  search_provider: SearchProvider;
+  serper_api_key: string;
+  google_cse_api_key: string;
+  google_cse_cx: string;
 }
 
 export interface DashboardSummary {
@@ -234,6 +240,13 @@ export interface UpsertProductInput {
   }>;
 }
 
+export interface BarcodeCandidate {
+  title: string;
+  snippet: string;
+  url: string;
+  price?: number;
+}
+
 export interface BarcodeLookupResult {
   found: boolean;
   barcode: string;
@@ -242,7 +255,11 @@ export interface BarcodeLookupResult {
   quantity: string;
   category: string;
   base_unit: string;
+  suggested_price?: number;
+  candidates?: BarcodeCandidate[];
   source:
+    | 'serper'
+    | 'google_cse'
     | 'openfoodfacts'
     | 'openbeautyfacts'
     | 'openproductsfacts'

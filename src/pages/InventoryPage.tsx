@@ -27,6 +27,7 @@ import {
   normalizeVi,
 } from '../../shared/format.ts';
 import type {
+  BarcodeCandidate,
   ProductWithDetails,
   StockAdjustmentInput,
   StockInInput,
@@ -763,6 +764,7 @@ function ProductFormModal({
   const [saving, setSaving] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [lookupStatus, setLookupStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [lookupCandidates, setLookupCandidates] = useState<BarcodeCandidate[]>([]);
 
   const duplicateProduct = useMemo(() => {
     const clean = barcode.trim();
@@ -773,6 +775,8 @@ function ProductFormModal({
   const priceQuery = name.trim() || barcode.trim();
 
   const SOURCE_LABELS: Record<string, string> = {
+    serper: 'Google Search (Serper)',
+    google_cse: 'Google Custom Search',
     openfoodfacts: 'Open Food Facts',
     openbeautyfacts: 'Open Beauty Facts',
     openproductsfacts: 'Open Products Facts',
@@ -785,6 +789,7 @@ function ProductFormModal({
     if (!clean || lookingUp) return;
     setLookingUp(true);
     setLookupStatus(null);
+    setLookupCandidates([]);
     try {
       const res = await api.lookupBarcode(clean);
       if (res.found) {
@@ -794,14 +799,20 @@ function ProductFormModal({
         }
         setCategory(res.category);
         setBaseUnit(res.base_unit);
+        if (res.suggested_price && res.suggested_price > 0 && sellPrice === 0) {
+          setSellPrice(res.suggested_price);
+        }
+        setLookupCandidates(res.candidates || []);
         setLookupStatus({
           ok: true,
-          text: `Đã tìm thấy (${sourceLabel}) — vui lòng kiểm tra tên và nhập Giá vốn, Giá bán.`,
+          text: res.suggested_price
+            ? `Đã tìm thấy (${sourceLabel}) — gợi ý giá bán ${formatVND(res.suggested_price)}. Vui lòng kiểm tra lại.`
+            : `Đã tìm thấy (${sourceLabel}) — vui lòng kiểm tra tên và nhập Giá vốn, Giá bán.`,
         });
       } else {
         setLookupStatus({
           ok: false,
-          text: 'Không tìm thấy mã vạch trên hệ thống tra cứu — hãy nhập tên thủ công.',
+          text: 'Không tìm thấy mã vạch — hãy nhập tên thủ công hoặc cấu hình Google Search Key trong Cài đặt.',
         });
       }
     } catch {
@@ -899,6 +910,35 @@ function ProductFormModal({
                   }`}
                 >
                   {lookupStatus.text}
+                </div>
+              )}
+              {lookupCandidates.length > 1 && (
+                <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase text-slate-500">
+                    Chọn kết quả Google khác nếu tên trên chưa chuẩn:
+                  </div>
+                  {lookupCandidates.map((cand, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        setName(cand.title);
+                        if (cand.price && cand.price > 0) {
+                          setSellPrice(cand.price);
+                        }
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs hover:border-emerald-400 hover:bg-emerald-50"
+                    >
+                      <span className="font-semibold text-slate-800 line-clamp-1">
+                        {cand.title}
+                      </span>
+                      {cand.price ? (
+                        <span className="shrink-0 font-extrabold text-emerald-700 tabular-nums">
+                          {formatVND(cand.price)}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

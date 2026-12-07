@@ -152,7 +152,7 @@ function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
 }
 
-function getDataDir(): string {
+export function getDataDir(): string {
   return process.env.POS_DATA_DIR || path.resolve(process.cwd(), 'data');
 }
 
@@ -325,6 +325,14 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
   for (const r of rows) {
     map[r.key] = r.value;
   }
+  const provider = map.search_provider;
+  const search_provider: StoreSettings['search_provider'] =
+    provider === 'serper' ||
+    provider === 'google_cse' ||
+    provider === 'openfacts'
+      ? provider
+      : 'auto';
+
   return {
     store_name: map.store_name || 'Tạp Hóa Minh Anh',
     store_address: map.store_address || '128 Nguyễn Trãi, P.3, Q.5, TP.HCM',
@@ -336,6 +344,10 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
     bank_bin: map.bank_bin || '970422',
     bank_account_no: map.bank_account_no || '0909888666',
     bank_account_name: map.bank_account_name || 'NGUYEN MINH ANH',
+    search_provider,
+    serper_api_key: map.serper_api_key || '',
+    google_cse_api_key: map.google_cse_api_key || '',
+    google_cse_cx: map.google_cse_cx || '',
   };
 }
 

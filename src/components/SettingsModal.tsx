@@ -7,6 +7,7 @@ import { api } from '../api.ts';
 
 interface SettingsModalProps {
   settings: StoreSettings;
+  dataDir?: string;
   onSave: (next: Partial<StoreSettings>) => Promise<void>;
   onResetDemo: () => Promise<void>;
   onClose: () => void;
@@ -14,6 +15,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   settings,
+  dataDir,
   onSave,
   onResetDemo,
   onClose,
@@ -67,10 +69,12 @@ export function SettingsModal({
     }
   };
 
+  const resolvedDataDir = dataDir || './data/';
+
   const handleReset = async () => {
     if (
       !window.confirm(
-        'Khôi phục dữ liệu mẫu sẽ ghi đè toàn bộ file CSV hiện tại trong thư mục ./data. Bạn chắc chắn muốn tiếp tục?'
+        `Khôi phục dữ liệu mẫu sẽ ghi đè toàn bộ file CSV hiện tại trong thư mục ${resolvedDataDir}. Bạn chắc chắn muốn tiếp tục?`
       )
     ) {
       return;
@@ -115,7 +119,7 @@ export function SettingsModal({
           <div>
             <h2 className="text-xl font-bold text-slate-900">Cài đặt cửa hàng &amp; VietQR</h2>
             <p className="text-xs text-slate-500">
-              Dữ liệu được lưu tự động thành file CSV (UTF-8 BOM) trong thư mục <code className="font-mono font-semibold text-slate-700">./data/</code> để mở trực tiếp bằng Excel.
+              Dữ liệu được lưu tự động thành file CSV (UTF-8 BOM) trong thư mục <code className="font-mono font-semibold text-slate-700 break-all">{resolvedDataDir}</code> để mở trực tiếp bằng Excel.
             </p>
           </div>
           <button
@@ -341,6 +345,77 @@ export function SettingsModal({
                 <span className="mt-1 text-center text-[11px] font-medium text-slate-500">
                   Xem trước mã QR (50.000 ₫)
                 </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Cấu hình Tra cứu Mã vạch (Google Search API)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Dùng Google Search để tìm tên tiếng Việt và giá tham khảo cho cả hàng tạp hóa nội địa (`893...`). Nếu bỏ trống API key, app tự động dùng Open Food/Products Facts.
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
+                Nguồn ưu tiên khi bấm &quot;Tra mã&quot;
+              </label>
+              <select
+                value={form.search_provider}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    search_provider: e.target.value as StoreSettings['search_provider'],
+                  })
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="auto">Tự động (Google Search nếu có key → Open Facts)</option>
+                <option value="serper">Chỉ ưu tiên Serper.dev (Google Search)</option>
+                <option value="google_cse">Chỉ ưu tiên Google Custom Search API</option>
+                <option value="openfacts">Chỉ dùng nguồn mở miễn phí (Open Facts / UPCitemdb)</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Serper.dev API Key (Khuyên dùng — tặng 2.500 lượt tra miễn phí tại serper.dev)
+                </label>
+                <input
+                  type="password"
+                  value={form.serper_api_key}
+                  onChange={(e) => setForm({ ...form, serper_api_key: e.target.value })}
+                  placeholder="Dán API Key từ serper.dev..."
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Google Custom Search API Key (tùy chọn)
+                </label>
+                <input
+                  type="password"
+                  value={form.google_cse_api_key}
+                  onChange={(e) => setForm({ ...form, google_cse_api_key: e.target.value })}
+                  placeholder="AIza..."
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Google Search Engine ID (cx)
+                </label>
+                <input
+                  type="text"
+                  value={form.google_cse_cx}
+                  onChange={(e) => setForm({ ...form, google_cse_cx: e.target.value })}
+                  placeholder="VD: 0123456789abcdef..."
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                />
               </div>
             </div>
           </div>
