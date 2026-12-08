@@ -3,6 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  computeMarkupSellPrice,
+  parseBulkPasteText,
+} from '../../shared/bulkProducts.ts';
+import {
   formatDateTimeVN,
   formatVND,
   isValidQtyDraft,
@@ -21,6 +25,7 @@ import {
 import { parseCsv, stringifyCsv, UTF8_BOM } from '../csv.ts';
 import { renderOrderPdf } from '../cupsPrint.ts';
 import {
+  bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   createOrder,
@@ -474,5 +479,96 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
 
     await updateSettings({ ui_scale: 'invalid' as never });
     expect((await getSettings()).ui_scale).toBe('small');
+  });
+
+  it('parses bulk paste rows, computes markup prices, and strictly rejects duplicate barcodes on bulkCreateProducts', async () => {
+    expect(computeMarkupSellPrice(10000, 20)).toBe(12000);
+    expect(computeMarkupSellPrice(7300, 20)).toBe(9000);
+
+    const pasted = parseBulkPasteText(
+      [
+        'Mã vạch\tTên sản phẩm\tDanh mục\tĐơn vị\tGiá vốn\tGiá bán\tTồn đầu\tHSD',
+        '8939999000011\tBánh quy Cosy\tBánh kẹo\tHộp\t20.000 đ\t\t12\t25/12/2027',
+        'Kẹo bạc hà\t5000\t7000\t10',
+      ].join('\n'),
+      {
+        category: 'Khác',
+        base_unit: 'Gói',
+        min_stock: 5,
+        margin_percent: 25,
+      }
+    );
+
+    expect(pasted).toHaveLength(2);
+    expect(pasted[0]).toMatchObject({
+      barcode: '8939999000011',
+      name: 'Bánh quy Cosy',
+      category: 'Bánh kẹo',
+      base_unit: 'Hộp',
+      cost_price: 20000,
+      sell_price: 25000,
+      current_stock: 12,
+      nearest_expiry_date: '2027-12-25',
+    });
+    expect(pasted[1]).toMatchObject({
+      barcode: '',
+      name: 'Kẹo bạc hà',
+      cost_price: 5000,
+      sell_price: 7000,
+      current_stock: 10,
+    });
+
+    const bulkRes = await bulkCreateProducts([
+      {
+        barcode: '8939999000022',
+        name: 'Sản phẩm mới 1',
+        category: 'Bánh kẹo',
+        base_unit: 'Gói',
+        cost_price: 10000,
+        sell_price: 13000,
+        current_stock: 15,
+        min_stock: 5,
+        is_quick_access: false,
+        allow_decimal: false,
+        units: [],
+      },
+      {
+        barcode: '8934563138165',
+        name: 'Trùng mã sẵn có',
+        category: 'Mì gói',
+        base_unit: 'Gói',
+        cost_price: 3000,
+        sell_price: 4500,
+        current_stock: 5,
+        min_stock: 5,
+        is_quick_access: false,
+        allow_decimal: false,
+        units: [],
+      },
+      {
+        barcode: '8939999000022',
+        name: 'Trùng mã trong cùng batch',
+        category: 'Bánh kẹo',
+        base_unit: 'Gói',
+        cost_price: 10000,
+        sell_price: 13000,
+        current_stock: 5,
+        min_stock: 5,
+        is_quick_access: false,
+        allow_decimal: false,
+        units: [],
+      },
+    ]);
+
+    expect(bulkRes.created).toHaveLength(1);
+    expect(bulkRes.created[0].name).toBe('Sản phẩm mới 1');
+    expect(bulkRes.created[0].current_stock).toBe(15);
+    expect(bulkRes.errors).toHaveLength(2);
+    expect(bulkRes.errors[0].reason).toContain('Trùng mã vạch');
+    expect(bulkRes.errors[1].reason).toContain('Trùng mã vạch');
+
+    const all = await getProductsWithDetails();
+    expect(all.some((p) => p.barcode === '8939999000022')).toBe(true);
+    expect(all.some((p) => p.name === 'Trùng mã sẵn có')).toBe(false);
   });
 });

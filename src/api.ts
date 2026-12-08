@@ -1,5 +1,6 @@
 import type {
   BarcodeLookupResult,
+  BulkCreateProductsResult,
   CreateOrderInput,
   CsvImportResult,
   Customer,
@@ -45,6 +46,11 @@ export const api = {
     request<ProductWithDetails>('/api/products', {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+  bulkCreateProducts: (items: UpsertProductInput[]) =>
+    request<BulkCreateProductsResult>('/api/products/bulk-create', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
     }),
   updateProduct: (id: string, input: UpsertProductInput) =>
     request<ProductWithDetails>(`/api/products/${id}`, {

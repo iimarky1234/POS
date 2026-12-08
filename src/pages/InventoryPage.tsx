@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
   Download,
   Edit3,
   ExternalLink,
   History,
+  ListPlus,
   Loader2,
   PackagePlus,
   Plus,
@@ -18,6 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { DEFAULT_PRODUCT_CATEGORIES } from '../../shared/bulkProducts.ts';
 import {
   daysUntilExpiry,
   formatDateTimeVN,
@@ -35,6 +38,7 @@ import type {
   UpsertProductInput,
 } from '../../shared/types.ts';
 import { api } from '../api.ts';
+import { BulkAddProductsView } from '../components/BulkAddProductsView.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 
@@ -52,18 +56,8 @@ interface InventoryPageProps {
   onStockIn: (id: string, input: StockInInput) => Promise<void>;
   onAdjustStock: (id: string, input: StockAdjustmentInput) => Promise<void>;
   onImported: () => Promise<void>;
+  onToast?: (msg: string) => void;
 }
-
-const DEFAULT_CATEGORIES = [
-  'Đồ uống',
-  'Mì gói',
-  'Sữa & Chế phẩm',
-  'Gia vị & Dầu ăn',
-  'Gạo & Thực phẩm tươi',
-  'Bánh kẹo',
-  'Hóa mỹ phẩm',
-  'Khác',
-];
 
 export function InventoryPage({
   products,
@@ -76,6 +70,7 @@ export function InventoryPage({
   onStockIn,
   onAdjustStock,
   onImported,
+  onToast,
 }: InventoryPageProps) {
   const [tab, setTab] = useState<'all' | 'expiring' | 'low' | 'logs'>(initialFilter);
   const [search, setSearch] = useState('');
@@ -84,11 +79,13 @@ export function InventoryPage({
   const [loadingLogs, setLoadingLogs] = useState(false);
 
   const [editingProduct, setEditingProduct] = useState<ProductWithDetails | 'new' | null>(null);
+  const [cloneSource, setCloneSource] = useState<ProductWithDetails | null>(null);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
   const [stockInTarget, setStockInTarget] = useState<ProductWithDetails | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<ProductWithDetails | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkCategory, setBulkCategory] = useState<string>(DEFAULT_CATEGORIES[0]);
+  const [bulkCategory, setBulkCategory] = useState<string>(DEFAULT_PRODUCT_CATEGORIES[0]);
   const [bulkWorking, setBulkWorking] = useState(false);
 
   useEffect(() => {
@@ -110,22 +107,28 @@ export function InventoryPage({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F4' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-        e.preventDefault();
-        if (
-          !editingProduct &&
-          !stockInTarget &&
-          !adjustTarget &&
-          !showImportModal &&
-          !document.querySelector('.fixed.inset-0.z-50')
-        ) {
-          setEditingProduct('new');
-        }
+      if (e.key !== 'F4' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (
+        showBulkAdd ||
+        editingProduct ||
+        stockInTarget ||
+        adjustTarget ||
+        showImportModal ||
+        document.querySelector('.fixed.inset-0.z-50')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.shiftKey) {
+        setShowBulkAdd(true);
+      } else {
+        setCloneSource(null);
+        setEditingProduct('new');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [editingProduct, stockInTarget, adjustTarget, showImportModal]);
+  }, [showBulkAdd, editingProduct, stockInTarget, adjustTarget, showImportModal]);
 
   useEffect(() => {
     if (tab === 'logs') {
@@ -168,6 +171,19 @@ export function InventoryPage({
       );
     });
   }, [products, tab, search]);
+
+  if (showBulkAdd) {
+    return (
+      <BulkAddProductsView
+        existingProducts={products}
+        onSaved={async (count) => {
+          await onImported();
+          onToast?.(`Đã thêm ${count} sản phẩm mới vào kho.`);
+        }}
+        onBack={() => setShowBulkAdd(false)}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -235,7 +251,19 @@ export function InventoryPage({
             Xuất CSV (Excel)
           </a>
           <button
-            onClick={() => setEditingProduct('new')}
+            type="button"
+            onClick={() => setShowBulkAdd(true)}
+            title="Bảng nhập nhanh nhiều sản phẩm (Phím tắt: Shift+F4)"
+            className="flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-white px-3.5 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50"
+          >
+            <ListPlus className="h-4 w-4" />
+            Thêm nhiều SP (Shift+F4)
+          </button>
+          <button
+            onClick={() => {
+              setCloneSource(null);
+              setEditingProduct('new');
+            }}
             title="Thêm sản phẩm mới (Phím tắt: F4)"
             className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700"
           >
@@ -355,7 +383,7 @@ export function InventoryPage({
                     disabled={bulkWorking}
                     className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                   >
-                    {DEFAULT_CATEGORIES.map((c) => (
+                    {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -607,7 +635,21 @@ export function InventoryPage({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setEditingProduct(p)}
+                                onClick={() => {
+                                  setCloneSource(p);
+                                  setEditingProduct('new');
+                                }}
+                                className="rounded-lg bg-slate-100 p-1.5 text-slate-700 hover:bg-blue-100 hover:text-blue-700"
+                                title="Nhân bản sản phẩm"
+                              >
+                                <Copy className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCloneSource(null);
+                                  setEditingProduct(p);
+                                }}
                                 className="rounded-lg bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200"
                                 title="Sửa sản phẩm"
                               >
@@ -702,6 +744,7 @@ export function InventoryPage({
       {editingProduct && (
         <ProductFormModal
           product={editingProduct === 'new' ? null : editingProduct}
+          initialTemplate={editingProduct === 'new' ? cloneSource : null}
           existingProducts={products}
           onSave={async (input) => {
             if (editingProduct === 'new') {
@@ -710,8 +753,12 @@ export function InventoryPage({
               await onUpdateProduct(editingProduct.id, input);
             }
             setEditingProduct(null);
+            setCloneSource(null);
           }}
-          onClose={() => setEditingProduct(null)}
+          onClose={() => {
+            setEditingProduct(null);
+            setCloneSource(null);
+          }}
         />
       )}
 
@@ -749,36 +796,41 @@ export function InventoryPage({
 
 function ProductFormModal({
   product,
+  initialTemplate = null,
   existingProducts,
   onSave,
   onClose,
 }: {
   product: ProductWithDetails | null;
+  initialTemplate?: ProductWithDetails | null;
   existingProducts: ProductWithDetails[];
   onSave: (input: UpsertProductInput) => Promise<void>;
   onClose: () => void;
 }) {
-  const [name, setName] = useState(product?.name || '');
+  const template = product || initialTemplate;
+  const [name, setName] = useState(
+    product ? product.name : initialTemplate ? `${initialTemplate.name} (Bản sao)` : ''
+  );
   const [sku, setSku] = useState(product?.sku || '');
   const [barcode, setBarcode] = useState(product?.barcode || '');
-  const [category, setCategory] = useState(product?.category || DEFAULT_CATEGORIES[0]);
-  const [baseUnit, setBaseUnit] = useState(product?.base_unit || 'Cái');
-  const [costPrice, setCostPrice] = useState<number>(product?.cost_price ?? 0);
-  const [sellPrice, setSellPrice] = useState<number>(product?.sell_price ?? 0);
+  const [category, setCategory] = useState(template?.category || DEFAULT_PRODUCT_CATEGORIES[0]);
+  const [baseUnit, setBaseUnit] = useState(template?.base_unit || 'Cái');
+  const [costPrice, setCostPrice] = useState<number>(template?.cost_price ?? 0);
+  const [sellPrice, setSellPrice] = useState<number>(template?.sell_price ?? 0);
   const [currentStock, setCurrentStock] = useState(String(product?.current_stock ?? 0));
-  const [minStock, setMinStock] = useState(String(product?.min_stock ?? 5));
+  const [minStock, setMinStock] = useState(String(template?.min_stock ?? 5));
   const [expiryDate, setExpiryDate] = useState(product?.nearest_expiry_date || '');
-  const [isQuickAccess, setIsQuickAccess] = useState(product?.is_quick_access ?? false);
-  const [allowDecimal, setAllowDecimal] = useState(product?.allow_decimal ?? false);
+  const [isQuickAccess, setIsQuickAccess] = useState(template?.is_quick_access ?? false);
+  const [allowDecimal, setAllowDecimal] = useState(template?.allow_decimal ?? false);
   const [units, setUnits] = useState<
     Array<{ id?: string; unit_name: string; conversion_rate: number; sell_price: number; barcode: string }>
   >(
-    product?.units.map((u) => ({
-      id: u.id,
+    template?.units.map((u) => ({
+      id: product ? u.id : undefined,
       unit_name: u.unit_name,
       conversion_rate: u.conversion_rate,
       sell_price: u.sell_price,
-      barcode: u.barcode,
+      barcode: product ? u.barcode : '',
     })) || []
   );
   const [saving, setSaving] = useState(false);
@@ -1047,7 +1099,7 @@ function ProductFormModal({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
               >
-                {DEFAULT_CATEGORIES.map((c) => (
+                {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>

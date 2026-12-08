@@ -276,3 +276,8 @@ export interface CsvImportResult {
   skipped: number;
   errors: Array<{ row: number; reason: string }>;
 }
+
+export interface BulkCreateProductsResult {
+  created: ProductWithDetails[];
+  errors: Array<{ index: number; barcode: string; name: string; reason: string }>;
+}

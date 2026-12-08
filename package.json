@@ -1,7 +1,7 @@
 {
   "name": "tap-hoa-pos",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "POS & Quản lý kho cho Cửa hàng tạp hóa Việt Nam",
   "author": "iimarky1234",
   "type": "module",

@@ -396,6 +396,7 @@ export function App() {
                     await loadAll();
                     showToast('Đã nhập danh sách sản phẩm từ CSV.');
                   }}
+                  onToast={showToast}
                 />
               )}
 

@@ -11,6 +11,7 @@ import {
 } from './cupsPrint.ts';
 import {
   adjustProductStock,
+  bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   createCustomer,
@@ -76,6 +77,15 @@ app.get('/api/products', async (_req, res) => {
 app.post('/api/products', async (req, res) => {
   try {
     res.status(201).json(await createProduct(req.body));
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.post('/api/products/bulk-create', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    res.status(201).json(await bulkCreateProducts(items));
   } catch (err) {
     handleError(res, err);
   }

@@ -14,6 +14,7 @@ import {
 import type {
   Batch,
   BatchAllocation,
+  BulkCreateProductsResult,
   CreateOrderInput,
   CsvImportResult,
   Customer,
@@ -577,6 +578,168 @@ export async function createProduct(input: UpsertProductInput): Promise<ProductW
     ]);
 
     return { ...product, units: newUnits, batches: newBatches };
+  });
+}
+
+export async function bulkCreateProducts(
+  inputs: UpsertProductInput[]
+): Promise<BulkCreateProductsResult> {
+  await ensureInitialized();
+  return withWriteLock(async () => {
+    const products = parseProducts(await readCsvFile(fileFor('products')));
+    const units = parseUnits(await readCsvFile(fileFor('product_units')));
+    const batches = parseBatches(await readCsvFile(fileFor('batches')));
+    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
+
+    const existingBarcodeOwners = new Map<string, string>();
+    for (const p of products) {
+      if (p.barcode.trim()) existingBarcodeOwners.set(p.barcode.trim(), p.name);
+    }
+    const productNames = new Map(products.map((p) => [p.id, p.name]));
+    for (const u of units) {
+      if (u.barcode.trim()) {
+        existingBarcodeOwners.set(u.barcode.trim(), productNames.get(u.product_id) || u.unit_name);
+      }
+    }
+
+    const usedSkus = new Set(products.map((p) => p.sku.trim().toUpperCase()).filter(Boolean));
+    let skuCounter = products.length + 1;
+    const allocateSku = () => {
+      let candidate = `SP${skuCounter.toString().padStart(3, '0')}`;
+      while (usedSkus.has(candidate.toUpperCase())) {
+        skuCounter++;
+        candidate = `SP${skuCounter.toString().padStart(3, '0')}`;
+      }
+      usedSkus.add(candidate.toUpperCase());
+      skuCounter++;
+      return candidate;
+    };
+
+    const now = new Date().toISOString();
+    const todayPrefix = getTodayVN().replace(/-/g, '');
+    const created: ProductWithDetails[] = [];
+    const errors: BulkCreateProductsResult['errors'] = [];
+
+    for (let index = 0; index < inputs.length; index++) {
+      const input = inputs[index];
+      const name = String(input.name || '').trim();
+      const baseUnit = String(input.base_unit || '').trim();
+      const barcode = String(input.barcode || '').trim();
+      const category = String(input.category || '').trim() || 'Khác';
+      const sellPrice = roundVND(Number(input.sell_price) || 0);
+      const costPrice = roundVND(Math.max(0, Number(input.cost_price) || 0));
+
+      if (!name) {
+        errors.push({ index, barcode, name, reason: 'Thiếu tên sản phẩm' });
+        continue;
+      }
+      if (!baseUnit) {
+        errors.push({ index, barcode, name, reason: 'Thiếu đơn vị cơ bản' });
+        continue;
+      }
+      if (sellPrice <= 0) {
+        errors.push({ index, barcode, name, reason: 'Giá bán phải lớn hơn 0' });
+        continue;
+      }
+      if (barcode && existingBarcodeOwners.has(barcode)) {
+        errors.push({
+          index,
+          barcode,
+          name,
+          reason: `Trùng mã vạch với "${existingBarcodeOwners.get(barcode)}"`,
+        });
+        continue;
+      }
+
+      const requestedSku = String(input.sku || '').trim();
+      const sku =
+        requestedSku && !usedSkus.has(requestedSku.toUpperCase())
+          ? (usedSkus.add(requestedSku.toUpperCase()), requestedSku)
+          : allocateSku();
+
+      const productId = newId('prod');
+      const initStock = roundQty(Number(input.current_stock) || 0);
+      const product: Product = {
+        id: productId,
+        sku,
+        barcode,
+        name,
+        category,
+        base_unit: baseUnit,
+        cost_price: costPrice,
+        sell_price: sellPrice,
+        current_stock: initStock,
+        min_stock: roundQty(Math.max(0, Number(input.min_stock ?? 5))),
+        nearest_expiry_date: input.nearest_expiry_date || '',
+        is_quick_access: Boolean(input.is_quick_access),
+        allow_decimal: Boolean(input.allow_decimal),
+        created_at: now,
+        updated_at: now,
+      };
+
+      const newUnits: ProductUnit[] = (input.units || [])
+        .filter((u) => u.unit_name?.trim() && u.conversion_rate > 0)
+        .map((u) => ({
+          id: newId('unit'),
+          product_id: productId,
+          unit_name: u.unit_name.trim(),
+          conversion_rate: roundQty(u.conversion_rate),
+          sell_price: roundVND(u.sell_price),
+          barcode: u.barcode?.trim() || '',
+        }));
+
+      const newBatches: Batch[] = [];
+      if (initStock > 0) {
+        const batchCode = `LO-${todayPrefix}-${(index + 1).toString().padStart(2, '0')}`;
+        const batch: Batch = {
+          id: newId('batch'),
+          product_id: productId,
+          batch_code: batchCode,
+          expiry_date: product.nearest_expiry_date,
+          initial_qty: initStock,
+          remaining_qty: initStock,
+          cost_price: product.cost_price,
+          supplier: 'Khởi tạo ban đầu',
+          received_at: now,
+        };
+        batches.push(batch);
+        newBatches.push(batch);
+        stockLogs.push({
+          id: newId('log'),
+          product_id: productId,
+          product_name: product.name,
+          type: 'stock_in',
+          qty_delta: initStock,
+          unit_cost: product.cost_price,
+          batch_code: batchCode,
+          expiry_date: batch.expiry_date,
+          supplier: 'Khởi tạo ban đầu',
+          reason: 'Tạo sản phẩm mới (nhập hàng loạt)',
+          ref_id: '',
+          created_at: now,
+        });
+      }
+
+      products.push(product);
+      units.push(...newUnits);
+      syncProductSummary(product, batches);
+      if (barcode) existingBarcodeOwners.set(barcode, product.name);
+      for (const u of newUnits) {
+        if (u.barcode) existingBarcodeOwners.set(u.barcode, product.name);
+      }
+      created.push({ ...product, units: newUnits, batches: newBatches });
+    }
+
+    if (created.length > 0) {
+      await Promise.all([
+        writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
+        writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, units as unknown as Record<string, unknown>[]),
+        writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
+        writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
+      ]);
+    }
+
+    return { created, errors };
   });
 }
 

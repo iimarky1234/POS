@@ -22,6 +22,7 @@
 - **Quản lý lô theo FEFO:** Xuất lô có hạn sử dụng gần nhất trước, tự cập nhật giá vốn bình quân gia quyền khi **Nhập hàng** và hỗ trợ **Kiểm kho** (hàng hỏng, hết hạn, thất thoát).
 - **Cảnh báo trực quan:** Tô đỏ mặt hàng sắp hết hạn (`≤ 30 ngày`) và tô vàng/cam mặt hàng sắp hết hoặc âm kho.
 - **Quét mã vạch tự điền thông tin:** Tra cứu tự động tên, danh mục và đơn vị qua **Open Food Facts**, **Open Beauty Facts**, **Open Products Facts**, **Open Pet Food Facts**, và **UPCitemdb**.
+- **Thêm nhanh nhiều sản phẩm (`Thêm nhiều SP` / `Shift+F4`):** Bảng nhập kiểu Excel hỗ trợ quét mã vạch liên tục kèm tự tra tên chạy ngầm, dán dữ liệu từ Excel/Google Sheets, đặt giá trị mặc định & % lời gợi ý, kiểm tra trùng mã vạch chặt chẽ, lưu từng phần an toàn, tự lưu nháp, và nút **Nhân bản** trên từng sản phẩm có sẵn.
 - **Tra giá thị trường 1 chạm:** Mở nhanh tìm kiếm theo tên/mã vạch trên **Bách Hóa Xanh**, **WinMart**, **Co.op Online**, **Shopee**, và **Google VN**.
 - **Nhập hàng loạt từ Excel/CSV:** Tải file mẫu CSV tiếng Việt, xem trước dữ liệu, hỗ trợ cập nhật (`upsert`) hoặc bỏ qua hàng trùng (`skip_existing`).
 - **Chọn nhiều sản phẩm:** Checkbox chọn hàng loạt để đổi danh mục, bật/tắt bán nhanh hoặc xóa nhiều sản phẩm cùng lúc.
@@ -169,6 +170,7 @@ npm run dist:win     # Windows NSIS exe + zip
   - **`F9`:** Mở hộp thoại Thanh toán đơn hàng hiện tại
 - **Tại kho (`Kho hàng`):**
   - **`F4`:** Mở nhanh bảng **Thêm sản phẩm mới**
+  - **`Shift+F4`:** Mở màn hình **Thêm nhanh nhiều sản phẩm**
   - **`Enter`** *(trong ô mã vạch)*: Tự động tra cứu thông tin sản phẩm từ mã vạch
 
 ---
