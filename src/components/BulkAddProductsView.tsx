@@ -13,6 +13,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
+import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
 import {
   computeMarkupSellPrice,
   DEFAULT_PRODUCT_CATEGORIES,
@@ -150,6 +151,7 @@ export function BulkAddProductsView({
   const [saveBanner, setSaveBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const scannerRef = useRef<HTMLInputElement>(null);
+  const autoScanTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     scannerRef.current?.focus();
@@ -263,9 +265,8 @@ export function BulkAddProductsView({
     }
   };
 
-  const handleScanSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = scanInput.trim();
+  const commitScannedBarcode = (raw: string) => {
+    const clean = raw.trim();
     if (!clean) return;
     setScanInput('');
     setSaveBanner(null);
@@ -291,6 +292,40 @@ export function BulkAddProductsView({
     }
 
     scannerRef.current?.focus();
+  };
+
+  const commitScannedBarcodeRef = useRef(commitScannedBarcode);
+  commitScannedBarcodeRef.current = commitScannedBarcode;
+
+  useEffect(() => {
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+
+    const clean = scanInput.trim();
+    if (!isValidRetailBarcode(clean)) return;
+
+    autoScanTimerRef.current = window.setTimeout(() => {
+      autoScanTimerRef.current = null;
+      commitScannedBarcodeRef.current(clean);
+    }, getBarcodeAutoSubmitDelayMs(clean));
+
+    return () => {
+      if (autoScanTimerRef.current !== null) {
+        window.clearTimeout(autoScanTimerRef.current);
+        autoScanTimerRef.current = null;
+      }
+    };
+  }, [scanInput]);
+
+  const handleScanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+    commitScannedBarcode(scanInput);
   };
 
   const handleAppendRows = (count: number) => {
@@ -539,7 +574,7 @@ export function BulkAddProductsView({
               type="text"
               value={scanInput}
               onChange={(e) => setScanInput(e.target.value)}
-              placeholder="Quét mã vạch + Enter để thêm dòng liên tiếp..."
+              placeholder="Quét mã vạch liên tục (tự động nhận khi đúng chuẩn, không cần bấm Enter)..."
               className="flex-1 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
             />
             <button

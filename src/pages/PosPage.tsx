@@ -10,6 +10,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
 import {
   daysUntilExpiry,
   formatQty,
@@ -92,6 +93,7 @@ export function PosPage({
   const [showCheckout, setShowCheckout] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const autoScanTimerRef = useRef<number | null>(null);
 
   const activeCart = useMemo(
     () => carts.find((c) => c.id === activeCartId) || carts[0],
@@ -197,28 +199,79 @@ export function PosPage({
     });
   };
 
+  const tryAddExactBarcode = (raw: string): boolean => {
+    for (const p of products) {
+      if (p.barcode && p.barcode === raw) {
+        addToCart(p, p.base_unit, 1);
+        onToast(`Đã thêm: ${p.name} (${p.base_unit})`);
+        setSearch('');
+        return true;
+      }
+      const matchedUnit = p.units.find((u) => u.barcode && u.barcode === raw);
+      if (matchedUnit) {
+        addToCart(p, matchedUnit.unit_name, 1);
+        onToast(`Đã thêm: ${p.name} (${matchedUnit.unit_name})`);
+        setSearch('');
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const tryAddExactBarcodeRef = useRef(tryAddExactBarcode);
+  tryAddExactBarcodeRef.current = tryAddExactBarcode;
+
+  useEffect(() => {
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
+    if (showCheckout || quickProduct) return;
+
+    const raw = search.trim();
+    if (raw.length < 6 || !/^\d+$/.test(raw)) return;
+
+    const allBarcodes: string[] = [];
+    for (const p of products) {
+      if (p.barcode) allBarcodes.push(p.barcode);
+      for (const u of p.units) {
+        if (u.barcode) allBarcodes.push(u.barcode);
+      }
+    }
+
+    const hasExactMatch = allBarcodes.includes(raw);
+    const hasLongerPrefixMatch = allBarcodes.some(
+      (b) => b.length > raw.length && b.startsWith(raw)
+    );
+    if (!hasExactMatch || hasLongerPrefixMatch) return;
+
+    const delay = isValidRetailBarcode(raw) ? getBarcodeAutoSubmitDelayMs(raw) : 250;
+    autoScanTimerRef.current = window.setTimeout(() => {
+      autoScanTimerRef.current = null;
+      tryAddExactBarcodeRef.current(raw);
+    }, delay);
+
+    return () => {
+      if (autoScanTimerRef.current !== null) {
+        window.clearTimeout(autoScanTimerRef.current);
+        autoScanTimerRef.current = null;
+      }
+    };
+  }, [search, products, showCheckout, quickProduct]);
+
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
+    if (autoScanTimerRef.current !== null) {
+      window.clearTimeout(autoScanTimerRef.current);
+      autoScanTimerRef.current = null;
+    }
     const raw = search.trim();
     if (!raw) return;
 
     // 1. Exact barcode match on base product or conversion unit
-    for (const p of products) {
-      if (p.barcode && p.barcode === raw) {
-        e.preventDefault();
-        addToCart(p, p.base_unit, 1);
-        onToast(`Đã thêm: ${p.name} (${p.base_unit})`);
-        setSearch('');
-        return;
-      }
-      const matchedUnit = p.units.find((u) => u.barcode && u.barcode === raw);
-      if (matchedUnit) {
-        e.preventDefault();
-        addToCart(p, matchedUnit.unit_name, 1);
-        onToast(`Đã thêm: ${p.name} (${matchedUnit.unit_name})`);
-        setSearch('');
-        return;
-      }
+    if (tryAddExactBarcode(raw)) {
+      e.preventDefault();
+      return;
     }
 
     // 2. If only 1 filtered product matches search, add it
@@ -360,9 +413,12 @@ export function PosPage({
             placeholder="Quét mã vạch hoặc gõ tên hàng không dấu (VD: mi tom, gao, coca)... [F2]"
             className="w-full rounded-2xl border-2 border-slate-300 bg-white py-3.5 pl-12 pr-28 text-base font-semibold text-slate-900 shadow-sm focus:border-emerald-600 focus:outline-none"
           />
-          <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+          <div
+            title="Tự động thêm vào giỏ khi quét hoặc gõ đúng mã vạch"
+            className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600"
+          >
             <Barcode className="h-4 w-4 text-emerald-600" />
-            <span>Sẵn sàng quét</span>
+            <span>Tự động quét</span>
           </div>
         </div>
 

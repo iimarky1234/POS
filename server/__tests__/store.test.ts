@@ -3,6 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  getBarcodeAutoSubmitDelayMs,
+  hasValidGs1CheckDigit,
+  isValidRetailBarcode,
+} from '../../shared/barcode.ts';
+import {
   computeMarkupSellPrice,
   parseBulkPasteText,
 } from '../../shared/bulkProducts.ts';
@@ -570,5 +575,29 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     const all = await getProductsWithDetails();
     expect(all.some((p) => p.barcode === '8939999000022')).toBe(true);
     expect(all.some((p) => p.name === 'Trùng mã sẵn có')).toBe(false);
+  });
+
+  it('validates GS1 retail barcode check digits and auto-submit debounce delays', () => {
+    // Valid EAN-13, EAN-8, UPC-A, GTIN-14
+    expect(hasValidGs1CheckDigit('8934563138165')).toBe(true);
+    expect(hasValidGs1CheckDigit('8935049500544')).toBe(true);
+    expect(hasValidGs1CheckDigit('96385074')).toBe(true);
+    expect(hasValidGs1CheckDigit('036000291452')).toBe(true);
+    expect(hasValidGs1CheckDigit('10012345678902')).toBe(true);
+    expect(isValidRetailBarcode('  8934563138165  ')).toBe(true);
+
+    // Invalid check digits, wrong lengths, and non-digit strings
+    expect(hasValidGs1CheckDigit('8934563138166')).toBe(false);
+    expect(hasValidGs1CheckDigit('96385075')).toBe(false);
+    expect(hasValidGs1CheckDigit('1234567')).toBe(false);
+    expect(hasValidGs1CheckDigit('893456313816')).toBe(false);
+    expect(isValidRetailBarcode('mi tom hao hao')).toBe(false);
+    expect(isValidRetailBarcode('')).toBe(false);
+
+    // Debounce timing per barcode length
+    expect(getBarcodeAutoSubmitDelayMs('10012345678902')).toBe(120);
+    expect(getBarcodeAutoSubmitDelayMs('8934563138165')).toBe(180);
+    expect(getBarcodeAutoSubmitDelayMs('036000291452')).toBe(320);
+    expect(getBarcodeAutoSubmitDelayMs('96385074')).toBe(320);
   });
 });

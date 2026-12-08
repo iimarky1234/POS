@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -20,6 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
 import { DEFAULT_PRODUCT_CATEGORIES } from '../../shared/bulkProducts.ts';
 import {
   daysUntilExpiry,
@@ -837,6 +838,7 @@ function ProductFormModal({
   const [lookingUp, setLookingUp] = useState(false);
   const [lookupStatus, setLookupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [lookupCandidates, setLookupCandidates] = useState<BarcodeCandidate[]>([]);
+  const lastLookedUpRef = useRef<{ code: string; at: number } | null>(null);
 
   const duplicateProduct = useMemo(() => {
     const clean = barcode.trim();
@@ -856,9 +858,10 @@ function ProductFormModal({
     upcitemdb: 'UPCitemdb',
   };
 
-  const handleLookupBarcode = async () => {
-    const clean = barcode.trim();
+  const handleLookupBarcode = async (codeOverride?: string) => {
+    const clean = (codeOverride ?? barcode).trim();
     if (!clean || lookingUp) return;
+    lastLookedUpRef.current = { code: clean, at: Date.now() };
     setLookingUp(true);
     setLookupStatus(null);
     setLookupCandidates([]);
@@ -896,6 +899,23 @@ function ProductFormModal({
       setLookingUp(false);
     }
   };
+
+  const lookupHandlerRef = useRef(handleLookupBarcode);
+  lookupHandlerRef.current = handleLookupBarcode;
+
+  useEffect(() => {
+    const clean = barcode.trim();
+    if (!clean) return;
+    if (product && clean === product.barcode.trim()) return;
+    if (lookingUp || lastLookedUpRef.current?.code === clean) return;
+    if (!isValidRetailBarcode(clean)) return;
+
+    const timer = window.setTimeout(() => {
+      void lookupHandlerRef.current(clean);
+    }, getBarcodeAutoSubmitDelayMs(clean));
+
+    return () => window.clearTimeout(timer);
+  }, [barcode, product, lookingUp]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -937,7 +957,7 @@ function ProductFormModal({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-bold text-slate-600">
-                Mã vạch (Barcode) — Quét mã + Enter hoặc bấm Tra mã để tự điền tên
+                Mã vạch (Barcode) — Quét mã tự động tra khi đúng chuẩn (EAN-8/13, UPC-A, GTIN-14)
               </label>
               <div className="flex gap-2">
                 <input
@@ -948,7 +968,12 @@ function ProductFormModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      handleLookupBarcode();
+                      const clean = barcode.trim();
+                      const recent = lastLookedUpRef.current;
+                      if (recent && recent.code === clean && Date.now() - recent.at < 800) {
+                        return;
+                      }
+                      void handleLookupBarcode();
                     }
                   }}
                   placeholder="Quét mã vạch (VD: 8934563138165) hoặc để trống nếu bán lẻ"
@@ -956,7 +981,7 @@ function ProductFormModal({
                 />
                 <button
                   type="button"
-                  onClick={handleLookupBarcode}
+                  onClick={() => void handleLookupBarcode()}
                   disabled={!barcode.trim() || lookingUp}
                   className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
