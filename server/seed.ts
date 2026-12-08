@@ -809,6 +809,10 @@ export function buildSeedData() {
     serper_api_key: '',
     google_cse_api_key: '',
     google_cse_cx: '',
+    ai_provider: 'gemini',
+    ai_api_key: '',
+    ai_model: '',
+    ai_base_url: '',
     ui_scale: 'medium',
   };
 

@@ -1,4 +1,5 @@
 import type {
+  AiProvider,
   BarcodeLookupResult,
   BulkCreateProductsResult,
   CreateOrderInput,
@@ -84,6 +85,20 @@ export const api = {
     }),
   lookupBarcode: (barcode: string) =>
     request<BarcodeLookupResult>(`/api/barcode-lookup/${encodeURIComponent(barcode)}`),
+  testAiBarcodeLookup: (params: {
+    barcode?: string;
+    ai_provider: AiProvider;
+    ai_api_key: string;
+    ai_model?: string;
+    ai_base_url?: string;
+  }) =>
+    request<{ ok: boolean; result: BarcodeLookupResult; error?: string }>(
+      '/api/barcode-lookup/test-ai',
+      {
+        method: 'POST',
+        body: JSON.stringify(params),
+      }
+    ),
   importProductsCsv: (csv_content: string, mode: 'upsert' | 'skip_existing') =>
     request<CsvImportResult>('/api/products/import-csv', {
       method: 'POST',

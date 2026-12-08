@@ -135,7 +135,8 @@ export interface Order {
   items?: OrderItem[];
 }
 
-export type SearchProvider = 'auto' | 'serper' | 'google_cse' | 'openfacts';
+export type SearchProvider = 'auto' | 'ai' | 'serper' | 'google_cse' | 'openfacts';
+export type AiProvider = 'gemini' | 'openai_compatible';
 export type UiScale = 'small' | 'medium' | 'large';
 
 export interface StoreSettings {
@@ -153,6 +154,10 @@ export interface StoreSettings {
   serper_api_key: string;
   google_cse_api_key: string;
   google_cse_cx: string;
+  ai_provider: AiProvider;
+  ai_api_key: string;
+  ai_model: string;
+  ai_base_url: string;
   ui_scale: UiScale;
 }
 
@@ -260,6 +265,8 @@ export interface BarcodeLookupResult {
   suggested_price?: number;
   candidates?: BarcodeCandidate[];
   source:
+    | 'ai_gemini'
+    | 'ai_openai'
     | 'serper'
     | 'google_cse'
     | 'openfoodfacts'

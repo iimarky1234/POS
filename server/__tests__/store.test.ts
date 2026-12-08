@@ -22,10 +22,12 @@ import { buildVietQRPayload, crc16CcittFalse } from '../../shared/vietqr.ts';
 import type { Order } from '../../shared/types.ts';
 import {
   cleanSearchTitle,
+  extractGeminiInteractionText,
   extractVndPrice,
   mapExternalProduct,
   mapGoogleSearchResults,
   mapUpcItemDbProduct,
+  parseAiBarcodeJson,
 } from '../barcodeLookup.ts';
 import { parseCsv, stringifyCsv, UTF8_BOM } from '../csv.ts';
 import { renderOrderPdf } from '../cupsPrint.ts';
@@ -599,5 +601,64 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(getBarcodeAutoSubmitDelayMs('8934563138165')).toBe(180);
     expect(getBarcodeAutoSubmitDelayMs('036000291452')).toBe(320);
     expect(getBarcodeAutoSubmitDelayMs('96385074')).toBe(320);
+  });
+
+  it('extracts Gemini interaction text, parses AI barcode JSON, and persists AI settings', async () => {
+    const text = extractGeminiInteractionText({
+      steps: [
+        { type: 'thought', content: [{ type: 'thought', text: 'searching' }] },
+        { type: 'tool_call', content: [] },
+        {
+          type: 'model_output',
+          content: [
+            {
+              type: 'text',
+              text: '```json\n{"found":true,"name":"8934563138165 - Mì Hảo Hảo Tôm Chua Cay 75g","brand":"Acecook","quantity":"75g","category":"Mì gói","base_unit":"Gói","suggested_price":"4.500 ₫"}\n```',
+            },
+          ],
+        },
+      ],
+    });
+
+    const parsed = parseAiBarcodeJson('8934563138165', text, 'ai_gemini');
+    expect(parsed.found).toBe(true);
+    expect(parsed.source).toBe('ai_gemini');
+    expect(parsed.name).toBe('Mì Hảo Hảo Tôm Chua Cay 75g');
+    expect(parsed.brand).toBe('Acecook');
+    expect(parsed.category).toBe('Mì gói');
+    expect(parsed.base_unit).toBe('Gói');
+    expect(parsed.suggested_price).toBe(4500);
+
+    const proseWrapped = parseAiBarcodeJson(
+      '8935049500544',
+      'Kết quả tìm được:\n{"found": true, "name": "Coca-Cola 320ml", "brand": "Coca-Cola", "quantity": "320ml", "category": "Đồ uống", "base_unit": "", "suggested_price": 10000}',
+      'ai_openai'
+    );
+    expect(proseWrapped.found).toBe(true);
+    expect(proseWrapped.source).toBe('ai_openai');
+    expect(proseWrapped.base_unit).toBe('Lon');
+    expect(proseWrapped.suggested_price).toBe(10000);
+
+    const notFound = parseAiBarcodeJson(
+      '0000000000000',
+      '{"found": false, "name": ""}',
+      'ai_gemini'
+    );
+    expect(notFound.found).toBe(false);
+
+    const saved = await updateSettings({
+      search_provider: 'ai',
+      ai_provider: 'openai_compatible',
+      ai_api_key: 'sk-test-ai-key',
+      ai_model: 'perplexity/sonar',
+      ai_base_url: 'https://openrouter.ai/api/v1',
+    });
+    expect(saved.search_provider).toBe('ai');
+    expect(saved.ai_provider).toBe('openai_compatible');
+
+    const reloaded = await getSettings();
+    expect(reloaded.ai_api_key).toBe('sk-test-ai-key');
+    expect(reloaded.ai_model).toBe('perplexity/sonar');
+    expect(reloaded.ai_base_url).toBe('https://openrouter.ai/api/v1');
   });
 });

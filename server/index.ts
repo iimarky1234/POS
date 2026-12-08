@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
-import { lookupBarcode } from './barcodeLookup.ts';
+import { lookupBarcode, testAiBarcodeLookup } from './barcodeLookup.ts';
 import {
   buildSampleOrder,
   listCupsPrinters,
@@ -95,6 +95,14 @@ app.get('/api/barcode-lookup/:barcode', async (req, res) => {
   try {
     const settings = await getSettings();
     res.json(await lookupBarcode(req.params.barcode, settings));
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.post('/api/barcode-lookup/test-ai', async (req, res) => {
+  try {
+    res.json(await testAiBarcodeLookup(req.body || {}));
   } catch (err) {
     handleError(res, err);
   }

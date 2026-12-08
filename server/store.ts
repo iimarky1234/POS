@@ -328,11 +328,15 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
   }
   const provider = map.search_provider;
   const search_provider: StoreSettings['search_provider'] =
+    provider === 'ai' ||
     provider === 'serper' ||
     provider === 'google_cse' ||
     provider === 'openfacts'
       ? provider
       : 'auto';
+
+  const ai_provider: StoreSettings['ai_provider'] =
+    map.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'gemini';
 
   const rawScale = map.ui_scale;
   const ui_scale: StoreSettings['ui_scale'] =
@@ -353,6 +357,10 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
     serper_api_key: map.serper_api_key || '',
     google_cse_api_key: map.google_cse_api_key || '',
     google_cse_cx: map.google_cse_cx || '',
+    ai_provider,
+    ai_api_key: map.ai_api_key || '',
+    ai_model: map.ai_model || '',
+    ai_base_url: map.ai_base_url || '',
     ui_scale,
   };
 }

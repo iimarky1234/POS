@@ -64,6 +64,10 @@ export function App() {
     serper_api_key: '',
     google_cse_api_key: '',
     google_cse_cx: '',
+    ai_provider: 'gemini',
+    ai_api_key: '',
+    ai_model: '',
+    ai_base_url: '',
     ui_scale: getInitialUiScale(),
   });
   const [loading, setLoading] = useState(true);

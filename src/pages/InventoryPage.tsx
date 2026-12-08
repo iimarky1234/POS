@@ -849,6 +849,8 @@ function ProductFormModal({
   const priceQuery = name.trim() || barcode.trim();
 
   const SOURCE_LABELS: Record<string, string> = {
+    ai_gemini: 'Gemini AI (Google Search)',
+    ai_openai: 'AI API',
     serper: 'Google Search (Serper)',
     google_cse: 'Google Custom Search',
     openfoodfacts: 'Open Food Facts',
@@ -887,7 +889,7 @@ function ProductFormModal({
       } else {
         setLookupStatus({
           ok: false,
-          text: 'Không tìm thấy mã vạch — hãy nhập tên thủ công hoặc cấu hình Google Search Key trong Cài đặt.',
+          text: 'Không tìm thấy mã vạch — hãy nhập tên thủ công hoặc cấu hình AI API Key (Gemini/OpenAI) trong Cài đặt.',
         });
       }
     } catch {

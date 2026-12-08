@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Printer, RefreshCw, RotateCcw, Save, X } from 'lucide-react';
+import { Loader2, Printer, RefreshCw, RotateCcw, Save, Sparkles, X } from 'lucide-react';
 import type { StoreSettings } from '../../shared/types.ts';
 import { VIETNAM_BANKS, buildVietQRPayload } from '../../shared/vietqr.ts';
 import { api } from '../api.ts';
@@ -29,6 +29,8 @@ export function SettingsModal({
   const [manualPrinter, setManualPrinter] = useState(false);
   const [testingCups, setTestingCups] = useState(false);
   const [cupsFeedback, setCupsFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const loadPrinters = useCallback(async () => {
     setLoadingPrinters(true);
@@ -104,6 +106,41 @@ export function SettingsModal({
       });
     } finally {
       setTestingCups(false);
+    }
+  };
+
+  const handleTestAiLookup = async () => {
+    setTestingAi(true);
+    setAiFeedback(null);
+    try {
+      const res = await api.testAiBarcodeLookup({
+        barcode: '8934563138165',
+        ai_provider: form.ai_provider,
+        ai_api_key: form.ai_api_key,
+        ai_model: form.ai_model,
+        ai_base_url: form.ai_base_url,
+      });
+      if (res.ok && res.result.found) {
+        const priceNote = res.result.suggested_price
+          ? ` — giá gợi ý ${res.result.suggested_price.toLocaleString('vi-VN')} ₫`
+          : '';
+        setAiFeedback({
+          ok: true,
+          message: `Kết nối thành công! Mã 8934563138165 → "${res.result.name}" (${res.result.category}, ${res.result.base_unit})${priceNote}.`,
+        });
+      } else {
+        setAiFeedback({
+          ok: false,
+          message: res.error || 'AI không trả về thông tin sản phẩm.',
+        });
+      }
+    } catch (err) {
+      setAiFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Lỗi kết nối thử AI API.',
+      });
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -384,13 +421,29 @@ export function SettingsModal({
           </div>
 
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <div>
-              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
-                Cấu hình Tra cứu Mã vạch (Google Search API)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Dùng Google Search để tìm tên tiếng Việt và giá tham khảo cho cả hàng tạp hóa nội địa (`893...`). Nếu bỏ trống API key, app tự động dùng Open Food/Products Facts.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-700">
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  Cấu hình Tra cứu Mã vạch (AI API Key)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Dùng AI API Key (khuyên dùng Google Gemini có tìm kiếm Google trực tiếp) để tự điền tên tiếng Việt, danh mục, đơn vị và giá tham khảo cho cả hàng tạp hóa nội địa (<code>893...</code>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTestAiLookup}
+                disabled={testingAi || !form.ai_api_key.trim()}
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {testingAi ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {testingAi ? 'Đang thử...' : 'Thử tra mã bằng AI'}
+              </button>
             </div>
 
             <div>
@@ -407,9 +460,10 @@ export function SettingsModal({
                 }
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
               >
-                <option value="auto">Tự động (Google Search nếu có key → Open Facts)</option>
-                <option value="serper">Chỉ ưu tiên Serper.dev (Google Search)</option>
-                <option value="google_cse">Chỉ ưu tiên Google Custom Search API</option>
+                <option value="auto">Tự động (AI API Key nếu có → Search API → Open Facts)</option>
+                <option value="ai">Chỉ ưu tiên AI API Key (Gemini / OpenAI)</option>
+                <option value="serper">Ưu tiên Serper.dev (Google Search)</option>
+                <option value="google_cse">Ưu tiên Google Custom Search API</option>
                 <option value="openfacts">Chỉ dùng nguồn mở miễn phí (Open Facts / UPCitemdb)</option>
               </select>
             </div>
@@ -417,41 +471,151 @@ export function SettingsModal({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Serper.dev API Key (Khuyên dùng — tặng 2.500 lượt tra miễn phí tại serper.dev)
+                  Nhà cung cấp AI
+                </label>
+                <select
+                  value={form.ai_provider}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      ai_provider: e.target.value as StoreSettings['ai_provider'],
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="gemini">Google Gemini (Khuyên dùng — hỗ trợ Google Search trực tiếp, key miễn phí tại aistudio.google.com)</option>
+                  <option value="openai_compatible">OpenAI / OpenRouter / Perplexity (tương thích chuẩn OpenAI)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  AI API Key
                 </label>
                 <input
                   type="password"
-                  value={form.serper_api_key}
-                  onChange={(e) => setForm({ ...form, serper_api_key: e.target.value })}
-                  placeholder="Dán API Key từ serper.dev..."
+                  value={form.ai_api_key}
+                  onChange={(e) => setForm({ ...form, ai_api_key: e.target.value })}
+                  placeholder={form.ai_provider === 'gemini' ? 'AIza... (aistudio.google.com/apikey)' : 'sk-...'}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
                 />
               </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Google Custom Search API Key (tùy chọn)
-                </label>
-                <input
-                  type="password"
-                  value={form.google_cse_api_key}
-                  onChange={(e) => setForm({ ...form, google_cse_api_key: e.target.value })}
-                  placeholder="AIza..."
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Google Search Engine ID (cx)
+                  Model AI (để trống dùng mặc định)
                 </label>
                 <input
                   type="text"
-                  value={form.google_cse_cx}
-                  onChange={(e) => setForm({ ...form, google_cse_cx: e.target.value })}
-                  placeholder="VD: 0123456789abcdef..."
+                  value={form.ai_model}
+                  onChange={(e) => setForm({ ...form, ai_model: e.target.value })}
+                  placeholder={form.ai_provider === 'gemini' ? 'Mặc định: gemini-4-hydrogen' : 'Mặc định: gpt-4o-mini'}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
                 />
               </div>
+
+              {form.ai_provider === 'openai_compatible' && (
+                <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      API Base URL (OpenAI-compatible endpoint)
+                    </label>
+                    <div className="flex items-center gap-1.5 text-[0.6875rem] font-bold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({ ...form, ai_base_url: 'https://api.openai.com/v1', ai_model: form.ai_model || 'gpt-4o-mini' })
+                        }
+                        className="rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+                      >
+                        OpenAI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({ ...form, ai_base_url: 'https://openrouter.ai/api/v1', ai_model: form.ai_model || 'perplexity/sonar' })
+                        }
+                        className="rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+                      >
+                        OpenRouter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({ ...form, ai_base_url: 'https://api.perplexity.ai', ai_model: form.ai_model || 'sonar' })
+                        }
+                        className="rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-slate-700 hover:bg-slate-100"
+                      >
+                        Perplexity
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.ai_base_url}
+                    onChange={(e) => setForm({ ...form, ai_base_url: e.target.value })}
+                    placeholder="https://api.openai.com/v1"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              )}
             </div>
+
+            {aiFeedback && (
+              <div
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                  aiFeedback.ok
+                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border border-rose-200 bg-rose-50 text-rose-700'
+                }`}
+              >
+                {aiFeedback.message}
+              </div>
+            )}
+
+            <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <summary className="cursor-pointer text-xs font-bold text-slate-700">
+                Tùy chọn khác: Serper.dev / Google Custom Search API Key
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Serper.dev API Key
+                  </label>
+                  <input
+                    type="password"
+                    value={form.serper_api_key}
+                    onChange={(e) => setForm({ ...form, serper_api_key: e.target.value })}
+                    placeholder="Dán API Key từ serper.dev..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Google Custom Search API Key
+                  </label>
+                  <input
+                    type="password"
+                    value={form.google_cse_api_key}
+                    onChange={(e) => setForm({ ...form, google_cse_api_key: e.target.value })}
+                    placeholder="AIza..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-600">
+                    Google Search Engine ID (cx)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.google_cse_cx}
+                    onChange={(e) => setForm({ ...form, google_cse_cx: e.target.value })}
+                    placeholder="VD: 0123456789abcdef..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </details>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
