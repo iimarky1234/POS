@@ -73,9 +73,52 @@ interface PosPageProps {
   onToast: (msg: string) => void;
 }
 
+const CART_STORAGE_KEY = 'pos_held_carts_v1';
+
 const INITIAL_CARTS: HeldCart[] = [
   { id: 'tab_1', label: 'Đơn 1', items: [], discountType: 'amount', discountValue: 0 },
 ];
+
+function loadSavedCartState(): { carts: HeldCart[]; activeCartId: string } {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return { carts: INITIAL_CARTS, activeCartId: 'tab_1' };
+    const parsed = JSON.parse(raw) as {
+      carts?: unknown;
+      activeCartId?: unknown;
+    };
+    if (!Array.isArray(parsed.carts) || parsed.carts.length === 0) {
+      return { carts: INITIAL_CARTS, activeCartId: 'tab_1' };
+    }
+    const validCarts: HeldCart[] = parsed.carts
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .map((c, idx) => ({
+        id: typeof c.id === 'string' && c.id ? c.id : `tab_${idx + 1}`,
+        label: typeof c.label === 'string' && c.label ? c.label : `Đơn ${idx + 1}`,
+        items: Array.isArray(c.items)
+          ? c.items.filter(
+              (item): item is CartItem =>
+                Boolean(item && typeof item === 'object' && typeof (item as CartItem).product_id === 'string')
+            )
+          : [],
+        discountType: c.discountType === 'percent' ? 'percent' : 'amount',
+        discountValue:
+          typeof c.discountValue === 'number' && Number.isFinite(c.discountValue)
+            ? Math.max(0, c.discountValue)
+            : 0,
+      }));
+    if (validCarts.length === 0) {
+      return { carts: INITIAL_CARTS, activeCartId: 'tab_1' };
+    }
+    const savedActiveId = typeof parsed.activeCartId === 'string' ? parsed.activeCartId : '';
+    const activeCartId = validCarts.some((c) => c.id === savedActiveId)
+      ? savedActiveId
+      : validCarts[0].id;
+    return { carts: validCarts, activeCartId };
+  } catch {
+    return { carts: INITIAL_CARTS, activeCartId: 'tab_1' };
+  }
+}
 
 export function PosPage({
   products,
@@ -85,15 +128,27 @@ export function PosPage({
   onCompleteOrder,
   onToast,
 }: PosPageProps) {
+  const initialCartState = useMemo(() => loadSavedCartState(), []);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [carts, setCarts] = useState<HeldCart[]>(INITIAL_CARTS);
-  const [activeCartId, setActiveCartId] = useState<string>('tab_1');
+  const [carts, setCarts] = useState<HeldCart[]>(initialCartState.carts);
+  const [activeCartId, setActiveCartId] = useState<string>(initialCartState.activeCartId);
   const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autoScanTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CART_STORAGE_KEY,
+        JSON.stringify({ carts, activeCartId })
+      );
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+  }, [carts, activeCartId]);
 
   const activeCart = useMemo(
     () => carts.find((c) => c.id === activeCartId) || carts[0],
