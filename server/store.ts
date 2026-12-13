@@ -398,28 +398,70 @@ function sortBatchesFefo(batches: Batch[]): Batch[] {
   });
 }
 
-export async function ensureInitialized(): Promise<void> {
-  const productsPath = fileFor('products');
+type TableName = keyof typeof HEADERS;
+const TABLE_NAMES = Object.keys(HEADERS) as TableName[];
+
+async function fileExists(filePath: string): Promise<boolean> {
   try {
-    await fs.access(productsPath);
-  } catch {
-    await resetDemoData();
+    await fs.access(filePath);
+    return true;
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return false;
+    }
+    throw err;
   }
 }
 
-export async function resetDemoData(): Promise<void> {
+async function writeSeedDataUnlocked(): Promise<void> {
+  const seed = buildSeedData();
+  await writeCsvAtomic(fileFor('products'), HEADERS.products, seed.products as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, seed.units as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('batches'), HEADERS.batches, seed.batches as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, seed.stockLogs as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('customers'), HEADERS.customers, seed.customers as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, seed.debtTransactions as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('orders'), HEADERS.orders, seed.orders as unknown as Record<string, unknown>[]);
+  await writeCsvAtomic(fileFor('order_items'), HEADERS.order_items, serializeOrderItems(seed.orderItems));
+  await writeCsvAtomic(fileFor('settings'), HEADERS.settings, serializeSettings(seed.settings));
+}
+
+export async function ensureInitialized(): Promise<void> {
+  const initialExists = await Promise.all(
+    TABLE_NAMES.map((table) => fileExists(fileFor(table)))
+  );
+  if (initialExists.every(Boolean)) {
+    return;
+  }
+
   return withWriteLock(async () => {
-    const seed = buildSeedData();
-    await writeCsvAtomic(fileFor('products'), HEADERS.products, seed.products as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, seed.units as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('batches'), HEADERS.batches, seed.batches as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, seed.stockLogs as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('customers'), HEADERS.customers, seed.customers as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, seed.debtTransactions as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('orders'), HEADERS.orders, seed.orders as unknown as Record<string, unknown>[]);
-    await writeCsvAtomic(fileFor('order_items'), HEADERS.order_items, serializeOrderItems(seed.orderItems));
-    await writeCsvAtomic(fileFor('settings'), HEADERS.settings, serializeSettings(seed.settings));
+    const exists = await Promise.all(
+      TABLE_NAMES.map((table) => fileExists(fileFor(table)))
+    );
+    const missing = TABLE_NAMES.filter((_, i) => !exists[i]);
+    if (missing.length === 0) {
+      return;
+    }
+    if (missing.length === TABLE_NAMES.length) {
+      await writeSeedDataUnlocked();
+      return;
+    }
+    for (const table of missing) {
+      if (table === 'settings') {
+        await writeCsvAtomic(
+          fileFor('settings'),
+          HEADERS.settings,
+          serializeSettings(parseSettings([]))
+        );
+      } else {
+        await writeCsvAtomic(fileFor(table), HEADERS[table], []);
+      }
+    }
   });
+}
+
+export async function resetDemoData(): Promise<void> {
+  return withWriteLock(() => writeSeedDataUnlocked());
 }
 
 export async function getProductsWithDetails(): Promise<ProductWithDetails[]> {

@@ -469,7 +469,7 @@ export function BulkAddProductsView({
   return (
     <div className="space-y-4">
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="pos-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -537,7 +537,7 @@ export function BulkAddProductsView({
             type="button"
             disabled={validRowsCount === 0 || saving}
             onClick={handleSaveValid}
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-extrabold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-extrabold text-white shadow hover:bg-blue-700 disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {saving ? 'Đang lưu...' : `Lưu các dòng hợp lệ (${validRowsCount})`}
@@ -549,11 +549,11 @@ export function BulkAddProductsView({
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
         <form
           onSubmit={handleScanSubmit}
-          className="flex flex-col justify-between gap-2.5 rounded-2xl border-2 border-emerald-200 bg-emerald-50/50 p-4 lg:col-span-5"
+          className="flex flex-col justify-between gap-2.5 rounded-2xl border-2 border-blue-200 bg-blue-50/50 p-4 lg:col-span-5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-sm font-extrabold text-emerald-900">
-              <Barcode className="h-4 w-4 text-emerald-600" />
+            <span className="flex items-center gap-1.5 text-sm font-extrabold text-blue-900">
+              <Barcode className="h-4 w-4 text-blue-600" />
               Quét mã vạch liên tục
             </span>
             <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-700">
@@ -563,7 +563,7 @@ export function BulkAddProductsView({
                 onChange={(e) =>
                   setDefaults((d) => ({ ...d, auto_lookup: e.target.checked }))
                 }
-                className="h-4 w-4 accent-emerald-600"
+                className="h-4 w-4 accent-blue-600"
               />
               Tự tra tên chạy ngầm
             </label>
@@ -575,12 +575,12 @@ export function BulkAddProductsView({
               value={scanInput}
               onChange={(e) => setScanInput(e.target.value)}
               placeholder="Quét mã vạch liên tục (tự động nhận khi đúng chuẩn, không cần bấm Enter)..."
-              className="flex-1 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
+              className="flex-1 rounded-xl border border-blue-300 bg-white px-3.5 py-2 text-sm font-semibold focus:border-blue-600 focus:outline-none"
             />
             <button
               type="submit"
               disabled={!scanInput.trim()}
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               Thêm mã
             </button>

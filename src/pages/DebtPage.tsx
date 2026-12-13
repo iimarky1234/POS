@@ -81,29 +81,29 @@ export function DebtPage({
     <div className="space-y-4">
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-rose-200 bg-white p-5 shadow-sm">
+        <div className="pos-card rounded-2xl border-l-4 border-l-rose-500 p-5">
           <div className="text-xs font-bold uppercase text-slate-500">Tổng tiền khách đang nợ</div>
           <div className="mt-1 text-3xl font-extrabold text-rose-700 tabular-nums">
             {formatVND(totalDebtAll)}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="pos-card rounded-2xl border-l-4 border-l-blue-600 p-5">
           <div className="text-xs font-bold uppercase text-slate-500">Số khách còn dư nợ</div>
           <div className="mt-1 text-3xl font-extrabold text-slate-900 tabular-nums">
             {debtorsCount} <span className="text-base font-semibold text-slate-500">/ {customers.length} khách</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="pos-card flex flex-wrap items-center justify-end gap-2 rounded-2xl p-5">
           <a
             href={api.exportUrl('customers')}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100"
+            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
           >
             <Download className="h-4 w-4" />
             Xuất Sổ nợ CSV
           </a>
           <button
             onClick={() => setShowAddCustomer(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700 transition"
           >
             <UserPlus className="h-4 w-4" />
             Thêm khách hàng
@@ -121,7 +121,7 @@ export function DebtPage({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm tên khách hàng hoặc số điện thoại..."
-              className="w-full rounded-2xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm font-semibold shadow-2xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
             />
           </div>
 
@@ -132,8 +132,8 @@ export function DebtPage({
                 <div
                   key={c.id}
                   onClick={() => setSelectedCustomerId(c.id)}
-                  className={`cursor-pointer rounded-2xl border-2 bg-white p-4 shadow-sm transition ${
-                    isSelected ? 'border-emerald-600' : 'border-slate-200 hover:border-slate-300'
+                  className={`cursor-pointer rounded-2xl border-2 bg-white p-4 shadow-2xs transition ${
+                    isSelected ? 'border-blue-600 bg-blue-50/30' : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -203,7 +203,7 @@ export function DebtPage({
         </div>
 
         {/* Right: Transaction History */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+        <div className="pos-card rounded-2xl p-5 lg:col-span-5">
           {selectedCustomer ? (
             <>
               <div className="mb-4 border-b border-slate-200 pb-3">
@@ -327,8 +327,8 @@ function PayDebtModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
         <div className="mb-4 flex items-start justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900">Thu tiền nợ</h3>
@@ -453,8 +453,8 @@ function AddCustomerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-bold text-slate-900">Thêm khách hàng mới</h3>
           <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
@@ -508,14 +508,14 @@ function AddCustomerModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700"
+              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+              className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700"
             >
               {saving ? 'Đang lưu...' : 'Lưu khách hàng'}
             </button>

@@ -29,14 +29,16 @@ import {
   mapUpcItemDbProduct,
   parseAiBarcodeJson,
 } from '../barcodeLookup.ts';
-import { parseCsv, stringifyCsv, UTF8_BOM } from '../csv.ts';
+import { parseCsv, stringifyCsv, UTF8_BOM, writeCsvAtomic } from '../csv.ts';
 import { renderOrderPdf } from '../cupsPrint.ts';
 import {
+  HEADERS,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   createOrder,
   deleteCustomer,
+  ensureInitialized,
   getCustomerDebtTransactions,
   getCustomers,
   getProductsWithDetails,
@@ -660,5 +662,104 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(reloaded.ai_api_key).toBe('sk-test-ai-key');
     expect(reloaded.ai_model).toBe('perplexity/sonar');
     expect(reloaded.ai_base_url).toBe('https://openrouter.ai/api/v1');
+  });
+});
+
+describe('CSV Store: Safe ensureInitialized', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'taphoa-pos-init-test-'));
+    process.env.POS_DATA_DIR = tmpDir;
+  });
+
+  afterEach(async () => {
+    delete process.env.POS_DATA_DIR;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  async function expectAllTablesExist(dir: string): Promise<void> {
+    for (const table of Object.keys(HEADERS)) {
+      await expect(fs.access(path.join(dir, `${table}.csv`))).resolves.toBeUndefined();
+    }
+  }
+
+  it('seeds all 9 CSV files when the data directory is empty', async () => {
+    await ensureInitialized();
+
+    await expectAllTablesExist(tmpDir);
+    expect((await getProductsWithDetails()).length).toBeGreaterThan(0);
+    expect((await getCustomers()).length).toBeGreaterThan(0);
+  });
+
+  it('preserves existing customers and settings and creates empty tables when products.csv is missing', async () => {
+    await writeCsvAtomic(path.join(tmpDir, 'customers.csv'), HEADERS.customers, [
+      {
+        id: 'cust_custom_1',
+        name: 'Chị Lan Custom',
+        phone: '0912345678',
+        address: '45 Lê Lợi',
+        total_debt: '15000',
+        note: 'Khách quen',
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ]);
+    await writeCsvAtomic(path.join(tmpDir, 'settings.csv'), HEADERS.settings, [
+      { key: 'store_name', value: 'Tạp Hóa Riêng Tư' },
+    ]);
+
+    await ensureInitialized();
+
+    const customers = await getCustomers();
+    expect(customers).toHaveLength(1);
+    expect(customers[0].id).toBe('cust_custom_1');
+    expect(customers[0].name).toBe('Chị Lan Custom');
+    expect(customers[0].total_debt).toBe(15000);
+
+    expect((await getSettings()).store_name).toBe('Tạp Hóa Riêng Tư');
+    await expectAllTablesExist(tmpDir);
+    expect(await getProductsWithDetails()).toEqual([]);
+  });
+
+  it('preserves existing products.csv and populates default settings and remaining CSVs when partial', async () => {
+    await writeCsvAtomic(path.join(tmpDir, 'products.csv'), HEADERS.products, [
+      {
+        id: 'prod_custom_1',
+        sku: 'CUSTOM01',
+        barcode: '8934563138165',
+        name: 'Sản Phẩm Riêng',
+        category: 'Khác',
+        base_unit: 'Gói',
+        cost_price: '5000',
+        sell_price: '7000',
+        current_stock: '12',
+        min_stock: '2',
+        nearest_expiry_date: '',
+        is_quick_access: 'false',
+        allow_decimal: 'false',
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ]);
+
+    await ensureInitialized();
+
+    const products = await getProductsWithDetails();
+    expect(products).toHaveLength(1);
+    expect(products[0].id).toBe('prod_custom_1');
+    expect(products[0].name).toBe('Sản Phẩm Riêng');
+    expect(products[0].current_stock).toBe(12);
+
+    expect((await getSettings()).store_name.length).toBeGreaterThan(0);
+    await expectAllTablesExist(tmpDir);
+  });
+
+  it('handles concurrent startup ensureInitialized calls on an empty directory cleanly', async () => {
+    await Promise.all([ensureInitialized(), ensureInitialized()]);
+
+    await expectAllTablesExist(tmpDir);
+    const products = await getProductsWithDetails();
+    expect(products.length).toBeGreaterThan(0);
   });
 });

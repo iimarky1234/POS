@@ -150,8 +150,8 @@ export function SettingsModal({
       !printers.some((p) => p.name === form.cups_printer_name));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>
             <h2 className="text-xl font-bold text-slate-900">Cài đặt cửa hàng &amp; VietQR</h2>
@@ -239,7 +239,7 @@ export function SettingsModal({
                   onClick={() => setForm({ ...form, ui_scale: opt.value })}
                   className={`rounded-xl border-2 px-3 py-2.5 text-left transition ${
                     form.ui_scale === opt.value
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                      ? 'border-blue-600 bg-blue-50 text-blue-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
@@ -640,7 +640,7 @@ export function SettingsModal({
               <button
                 type="submit"
                 disabled={saving}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
               >
                 <Save className="h-4 w-4" />
                 {saving ? 'Đang lưu...' : 'Lưu cài đặt'}

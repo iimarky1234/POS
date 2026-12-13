@@ -92,11 +92,13 @@ export function ImportProductsModal({ onImported, onClose }: ImportProductsModal
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <FileSpreadsheet className="h-6 w-6 text-emerald-600" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+              <FileSpreadsheet className="h-5 w-5" />
+            </div>
             <div>
               <h2 className="text-lg font-bold text-slate-900">Nhập hàng loạt từ Excel / CSV</h2>
               <p className="text-xs text-slate-500">
@@ -248,7 +250,7 @@ export function ImportProductsModal({ onImported, onClose }: ImportProductsModal
             type="button"
             disabled={importing || !csvContent.trim()}
             onClick={handleImport}
-            className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
           >
             {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             {importing ? 'Đang nhập...' : 'Nhập vào kho'}

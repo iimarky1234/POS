@@ -42,30 +42,30 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="pos-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setStatusFilter('all')}
-            className={`rounded-xl px-4 py-2 text-sm font-bold ${
-              statusFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+            className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
+              statusFilter === 'all' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             Tất cả ({orders.length})
           </button>
           <button
             onClick={() => setStatusFilter('completed')}
-            className={`rounded-xl px-4 py-2 text-sm font-bold ${
+            className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
               statusFilter === 'completed'
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-100 text-slate-700'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             Hoàn tất
           </button>
           <button
             onClick={() => setStatusFilter('voided')}
-            className={`rounded-xl px-4 py-2 text-sm font-bold ${
-              statusFilter === 'voided' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-700'
+            className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
+              statusFilter === 'voided' ? 'bg-rose-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             Đã hủy
@@ -74,7 +74,7 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
 
         <a
           href={api.exportUrl('orders')}
-          className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+          className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
         >
           <Download className="h-4 w-4" />
           Xuất Đơn hàng CSV
@@ -90,19 +90,19 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Tìm mã hóa đơn hoặc tên khách hàng..."
-              className="w-full rounded-2xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm font-semibold shadow-2xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
             />
           </div>
 
-          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+          <div className="pos-scroll space-y-2 max-h-[600px] overflow-y-auto pr-1">
             {filtered.map((o) => {
               const isSelected = selectedOrder?.id === o.id;
               return (
                 <div
                   key={o.id}
                   onClick={() => setSelectedOrderId(o.id)}
-                  className={`cursor-pointer rounded-2xl border-2 bg-white p-4 shadow-sm transition ${
-                    isSelected ? 'border-emerald-600' : 'border-slate-200 hover:border-slate-300'
+                  className={`cursor-pointer rounded-2xl border-2 bg-white p-4 shadow-2xs transition ${
+                    isSelected ? 'border-blue-600 bg-blue-50/30' : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -157,7 +157,7 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+        <div className="pos-card rounded-2xl p-5 lg:col-span-5">
           {selectedOrder ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between border-b border-slate-200 pb-3">
@@ -173,7 +173,7 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
                   <button
                     type="button"
                     onClick={() => onReprint(selectedOrder)}
-                    className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                    className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-blue-700 transition"
                   >
                     <Printer className="h-4 w-4" />
                     In lại K58

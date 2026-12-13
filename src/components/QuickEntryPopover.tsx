@@ -37,12 +37,12 @@ export function QuickEntryPopover({ product, onAdd, onClose }: QuickEntryPopover
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
         <div className="mb-4 flex items-start justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900">{product.name}</h3>
-            <p className="text-sm font-semibold text-emerald-700">
+            <p className="text-sm font-bold text-blue-700">
               Giá chuẩn: {formatVND(product.sell_price)} / {product.base_unit}
             </p>
           </div>
@@ -54,13 +54,13 @@ export function QuickEntryPopover({ product, onAdd, onClose }: QuickEntryPopover
           </button>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+          <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => setMode('qty')}
             className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
               mode === 'qty'
-                ? 'bg-white text-emerald-700 shadow-sm'
+                ? 'bg-white text-blue-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -72,7 +72,7 @@ export function QuickEntryPopover({ product, onAdd, onClose }: QuickEntryPopover
             onClick={() => setMode('amount')}
             className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition ${
               mode === 'amount'
-                ? 'bg-white text-emerald-700 shadow-sm'
+                ? 'bg-white text-blue-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -166,7 +166,7 @@ export function QuickEntryPopover({ product, onAdd, onClose }: QuickEntryPopover
             <button
               type="submit"
               disabled={finalQty <= 0}
-              className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-base font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="flex-1 rounded-xl bg-blue-600 px-4 py-3 text-base font-extrabold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
             >
               Thêm vào giỏ hàng
             </button>
