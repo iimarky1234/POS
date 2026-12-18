@@ -117,13 +117,18 @@ export function ImportProductsModal({ onImported, onClose }: ImportProductsModal
               <div className="font-bold text-slate-900">Bước 1: Chuẩn bị file danh mục</div>
               <div>Tải file mẫu để điền tên hàng, mã vạch, giá vốn, giá bán, tồn kho.</div>
             </div>
-            <a
-              href={api.exportUrl('products_template')}
+            <button
+              type="button"
+              onClick={() => {
+                void api.downloadExport('products_template').catch((err) => {
+                  setError(err instanceof Error ? err.message : 'Không thể tải file mẫu CSV.');
+                });
+              }}
               className="flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
             >
               <Download className="h-4 w-4" />
               Tải file mẫu CSV (Excel)
-            </a>
+            </button>
           </div>
 
           <div>

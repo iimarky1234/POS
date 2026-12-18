@@ -1,13 +1,16 @@
 import QRCode from 'qrcode';
-import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Printer, RefreshCw, RotateCcw, Save, Sparkles, X } from 'lucide-react';
-import type { StoreSettings } from '../../shared/types.ts';
+import { useEffect, useState } from 'react';
+import { Loader2, RotateCcw, Save, Server, Sparkles, X } from 'lucide-react';
+import type { StoreSettings, UiScale } from '../../shared/types.ts';
 import { VIETNAM_BANKS, buildVietQRPayload } from '../../shared/vietqr.ts';
 import { api } from '../api.ts';
 
 interface SettingsModalProps {
   settings: StoreSettings;
-  dataDir?: string;
+  uiScale: UiScale;
+  onChangeUiScale: (next: UiScale) => void;
+  serverUrl: string;
+  onOpenServerSwitch: () => void;
   onSave: (next: Partial<StoreSettings>) => Promise<void>;
   onResetDemo: () => Promise<void>;
   onClose: () => void;
@@ -15,38 +18,21 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   settings,
-  dataDir,
+  uiScale,
+  onChangeUiScale,
+  serverUrl,
+  onOpenServerSwitch,
   onSave,
   onResetDemo,
   onClose,
 }: SettingsModalProps) {
   const [form, setForm] = useState<StoreSettings>(settings);
+  const [localUiScale, setLocalUiScale] = useState<UiScale>(uiScale);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [qrPreview, setQrPreview] = useState('');
-  const [printers, setPrinters] = useState<Array<{ name: string; status: string; isDefault: boolean }>>([]);
-  const [loadingPrinters, setLoadingPrinters] = useState(false);
-  const [manualPrinter, setManualPrinter] = useState(false);
-  const [testingCups, setTestingCups] = useState(false);
-  const [cupsFeedback, setCupsFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingAi, setTestingAi] = useState(false);
   const [aiFeedback, setAiFeedback] = useState<{ ok: boolean; message: string } | null>(null);
-
-  const loadPrinters = useCallback(async () => {
-    setLoadingPrinters(true);
-    try {
-      const res = await api.listPrinters();
-      setPrinters(res.printers);
-    } catch {
-      setPrinters([]);
-    } finally {
-      setLoadingPrinters(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadPrinters();
-  }, [loadPrinters]);
 
   useEffect(() => {
     const payload = buildVietQRPayload({
@@ -64,6 +50,7 @@ export function SettingsModal({
     e.preventDefault();
     setSaving(true);
     try {
+      onChangeUiScale(localUiScale);
       await onSave(form);
       onClose();
     } finally {
@@ -71,12 +58,10 @@ export function SettingsModal({
     }
   };
 
-  const resolvedDataDir = dataDir || './data/';
-
   const handleReset = async () => {
     if (
       !window.confirm(
-        `Khôi phục dữ liệu mẫu sẽ ghi đè toàn bộ file CSV hiện tại trong thư mục ${resolvedDataDir}. Bạn chắc chắn muốn tiếp tục?`
+        'Khôi phục dữ liệu mẫu sẽ đặt lại toàn bộ dữ liệu trên máy chủ SQLite (pos.db). Bạn chắc chắn muốn tiếp tục?'
       )
     ) {
       return;
@@ -87,25 +72,6 @@ export function SettingsModal({
       onClose();
     } finally {
       setResetting(false);
-    }
-  };
-
-  const handleTestCupsPrint = async () => {
-    setTestingCups(true);
-    setCupsFeedback(null);
-    try {
-      const res = await api.printSampleCups(form.cups_printer_name || undefined);
-      setCupsFeedback({
-        ok: true,
-        message: `Đã gửi in thử tới ${res.printer} (${res.jobId}, dài ${res.heightMm}mm).`,
-      });
-    } catch (err) {
-      setCupsFeedback({
-        ok: false,
-        message: err instanceof Error ? err.message : 'Không thể in thử qua CUPS.',
-      });
-    } finally {
-      setTestingCups(false);
     }
   };
 
@@ -144,11 +110,6 @@ export function SettingsModal({
     }
   };
 
-  const isCustomPrinter =
-    manualPrinter ||
-    (Boolean(form.cups_printer_name) &&
-      !printers.some((p) => p.name === form.cups_printer_name));
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
@@ -156,7 +117,7 @@ export function SettingsModal({
           <div>
             <h2 className="text-xl font-bold text-slate-900">Cài đặt cửa hàng &amp; VietQR</h2>
             <p className="text-xs text-slate-500">
-              Dữ liệu được lưu tự động thành file CSV (UTF-8 BOM) trong thư mục <code className="font-mono font-semibold text-slate-700 break-all">{resolvedDataDir}</code> để mở trực tiếp bằng Excel.
+              Dữ liệu được lưu an toàn bằng SQLite (pos.db) trên máy chủ và đồng bộ trực tiếp tới mọi thiết bị.
             </p>
           </div>
           <button
@@ -219,7 +180,7 @@ export function SettingsModal({
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <div>
               <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
-                Cỡ hiển thị giao diện (cho người dùng lớn tuổi)
+                Cỡ hiển thị giao diện <span className="normal-case font-semibold text-slate-500">(chỉ áp dụng riêng trên thiết bị này)</span>
               </h3>
               <p className="text-xs text-slate-500">
                 Chọn kích thước chữ, nút bấm và khoảng cách ô phù hợp (mục Lớn giúp dễ nhìn và dễ bấm hơn).
@@ -236,9 +197,9 @@ export function SettingsModal({
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setForm({ ...form, ui_scale: opt.value })}
+                  onClick={() => setLocalUiScale(opt.value)}
                   className={`rounded-xl border-2 px-3 py-2.5 text-left transition ${
-                    form.ui_scale === opt.value
+                    localUiScale === opt.value
                       ? 'border-blue-600 bg-blue-50 text-blue-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
@@ -248,6 +209,30 @@ export function SettingsModal({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                <Server className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900">Kết nối máy chủ</div>
+                <div className="truncate font-mono text-xs font-semibold text-slate-600">
+                  {serverUrl || 'Chưa cấu hình'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenServerSwitch();
+              }}
+              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
+            >
+              Đổi máy chủ / Đăng xuất
+            </button>
           </div>
 
           <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
@@ -266,98 +251,6 @@ export function SettingsModal({
               </div>
             </div>
           </label>
-
-          <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
-                Cấu hình In thẳng máy in nhiệt (CUPS)
-              </h3>
-              <button
-                type="button"
-                onClick={handleTestCupsPrint}
-                disabled={testingCups}
-                className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-              >
-                {testingCups ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Printer className="h-3.5 w-3.5" />
-                )}
-                {testingCups ? 'Đang in thử...' : 'In thử K58 (CUPS)'}
-              </button>
-            </div>
-
-            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <input
-                type="checkbox"
-                checked={form.direct_cups_print}
-                onChange={(e) => setForm({ ...form, direct_cups_print: e.target.checked })}
-                className="h-5 w-5 rounded accent-emerald-600"
-              />
-              <span className="text-sm font-semibold text-slate-800">
-                Tự động / ưu tiên in thẳng qua CUPS (khít chiều dài, không mở hộp thoại trình duyệt)
-              </span>
-            </label>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                Máy in CUPS (để trống để tự chọn máy in mặc định)
-              </label>
-              <div className="flex items-center gap-2">
-                <select
-                  value={isCustomPrinter ? '__manual__' : form.cups_printer_name}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '__manual__') {
-                      setManualPrinter(true);
-                    } else {
-                      setManualPrinter(false);
-                      setForm({ ...form, cups_printer_name: val });
-                    }
-                  }}
-                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-medium focus:border-emerald-600 focus:outline-none"
-                >
-                  <option value="">-- Tự động chọn máy in mặc định / đầu tiên --</option>
-                  {printers.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name} ({p.isDefault ? 'Mặc định' : p.status})
-                    </option>
-                  ))}
-                  <option value="__manual__">Nhập tên máy in thủ công...</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={loadPrinters}
-                  disabled={loadingPrinters}
-                  title="Làm mới danh sách máy in CUPS"
-                  className="rounded-xl border border-slate-300 p-2.5 text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-4 w-4 ${loadingPrinters ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-              {isCustomPrinter && (
-                <input
-                  type="text"
-                  value={form.cups_printer_name}
-                  onChange={(e) => setForm({ ...form, cups_printer_name: e.target.value })}
-                  placeholder="Nhập tên hàng đợi máy in CUPS (VD: Xprinter_POS-58)"
-                  className="mt-2 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
-                />
-              )}
-            </div>
-
-            {cupsFeedback && (
-              <div
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
-                  cupsFeedback.ok
-                    ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border border-rose-200 bg-rose-50 text-rose-700'
-                }`}
-              >
-                {cupsFeedback.message}
-              </div>
-            )}
-          </div>
 
           <div className="rounded-xl border border-slate-200 p-4">
             <h3 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-700">

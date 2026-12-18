@@ -800,8 +800,6 @@ export function buildSeedData() {
     store_phone: '0909 888 666',
     receipt_footer: 'Cảm ơn quý khách! Hẹn gặp lại!',
     auto_print_k58: false,
-    cups_printer_name: '',
-    direct_cups_print: false,
     bank_bin: '970422',
     bank_account_no: '0909888666',
     bank_account_name: 'NGUYEN MINH ANH',
@@ -813,7 +811,6 @@ export function buildSeedData() {
     ai_api_key: '',
     ai_model: '',
     ai_base_url: '',
-    ui_scale: 'medium',
   };
 
   return {

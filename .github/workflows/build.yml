@@ -10,7 +10,7 @@ on:
 
 jobs:
   test:
-    name: Test & Web Build
+    name: Test, Web & Server Build
     runs-on: ubuntu-latest
 
     steps:
@@ -23,11 +23,6 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install Python Cairo/Pango dependencies for K58 PDF tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-gi python3-gi-cairo python3-cairo gir1.2-pango-1.0 fonts-dejavu-core
-
       - name: Install npm dependencies
         run: npm ci
 
@@ -37,11 +32,30 @@ jobs:
       - name: Build TypeScript & Vite bundle
         run: npm run build
 
-      - name: Build Electron main & server bundles
+      - name: Build Electron thin-client bundle
         run: npm run build:electron
 
+      - name: Package standalone server tarball
+        run: |
+          mkdir -p release
+          tar -czf release/tap-hoa-pos-server.tar.gz \
+            dist \
+            dist-server \
+            package.json \
+            package-lock.json \
+            Dockerfile \
+            docker-compose.yml \
+            .env.example
+
+      - name: Upload standalone server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tap-hoa-pos-server
+          path: release/tap-hoa-pos-server.tar.gz
+          if-no-files-found: error
+
   build-desktop:
-    name: Package (${{ matrix.platform }})
+    name: Package Thin Client (${{ matrix.platform }})
     needs: test
     runs-on: ${{ matrix.os }}
 
@@ -106,6 +120,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             artifacts/tap-hoa-pos-linux/* \
             artifacts/tap-hoa-pos-windows/* \
+            artifacts/tap-hoa-pos-server/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Tạp Hóa POS ${GITHUB_REF_NAME}" \
             --generate-notes

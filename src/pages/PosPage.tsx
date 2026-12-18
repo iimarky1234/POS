@@ -29,6 +29,7 @@ import type {
   PaymentMethod,
   ProductWithDetails,
   StoreSettings,
+  UiScale,
 } from '../../shared/types.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
@@ -56,6 +57,7 @@ interface PosPageProps {
   products: ProductWithDetails[];
   customers: Customer[];
   settings: StoreSettings;
+  uiScale: UiScale;
   onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
   onCompleteOrder: (params: {
     items: Array<{
@@ -125,6 +127,7 @@ export function PosPage({
   products,
   customers,
   settings,
+  uiScale,
   onCreateCustomer,
   onCompleteOrder,
   onToast,
@@ -447,9 +450,9 @@ export function PosPage({
   }, [activeCart.items]);
 
   const productGridClass =
-    settings.ui_scale === 'large'
+    uiScale === 'large'
       ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2'
-      : settings.ui_scale === 'small'
+      : uiScale === 'small'
         ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4'
         : 'grid grid-cols-2 gap-3 sm:grid-cols-3';
 

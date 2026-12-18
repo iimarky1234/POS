@@ -313,13 +313,18 @@ export function InventoryPage({
             <Upload className="h-4 w-4 text-blue-600" />
             Nhập CSV
           </button>
-          <a
-            href={api.exportUrl('products')}
+          <button
+            type="button"
+            onClick={() => {
+              void api.downloadExport('products').catch((err) => {
+                onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
+              });
+            }}
             className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
           >
             <Download className="h-4 w-4" />
             Xuất CSV (Excel)
-          </a>
+          </button>
           <button
             type="button"
             onClick={() => setShowBulkAdd(true)}
@@ -347,13 +352,18 @@ export function InventoryPage({
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
             <h3 className="text-base font-bold text-slate-900">Nhật ký nhập / xuất / kiểm kho</h3>
-            <a
-              href={api.exportUrl('stock_logs')}
+            <button
+              type="button"
+              onClick={() => {
+                void api.downloadExport('stock_logs').catch((err) => {
+                  onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
+                });
+              }}
               className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
             >
               <Download className="h-4 w-4" />
               Xuất file lịch sử CSV
-            </a>
+            </button>
           </div>
           {loadingLogs ? (
             <div className="p-8 text-center text-sm text-slate-500">Đang tải lịch sử...</div>

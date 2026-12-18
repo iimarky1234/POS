@@ -19,7 +19,6 @@ import {
   parsePositiveQtyDraft,
 } from '../../shared/format.ts';
 import { buildVietQRPayload, crc16CcittFalse } from '../../shared/vietqr.ts';
-import type { Order } from '../../shared/types.ts';
 import {
   cleanSearchTitle,
   extractGeminiInteractionText,
@@ -30,15 +29,16 @@ import {
   parseAiBarcodeJson,
 } from '../barcodeLookup.ts';
 import { parseCsv, stringifyCsv, UTF8_BOM, writeCsvAtomic } from '../csv.ts';
-import { renderOrderPdf } from '../cupsPrint.ts';
 import {
   HEADERS,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
+  closeDb,
   createOrder,
   deleteCustomer,
   ensureInitialized,
+  exportCsvResource,
   getCustomerDebtTransactions,
   getCustomers,
   getProductsWithDetails,
@@ -96,23 +96,36 @@ describe('Shared formatting, Vietnamese search & VietQR', () => {
   });
 });
 
-describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
+describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
   let tmpDir: string;
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'taphoa-pos-test-'));
     process.env.POS_DATA_DIR = tmpDir;
+    closeDb();
     await resetDemoData();
   });
 
   afterEach(async () => {
+    closeDb();
     delete process.env.POS_DATA_DIR;
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  it('writes UTF-8 BOM CSV files on disk', async () => {
-    const raw = await fs.readFile(path.join(tmpDir, 'products.csv'), 'utf8');
-    expect(raw.startsWith(UTF8_BOM)).toBe(true);
+  it('creates pos.db in POS_DATA_DIR instead of CSV files on seed', async () => {
+    await expect(fs.access(path.join(tmpDir, 'pos.db'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tmpDir, 'products.csv'))).rejects.toThrow();
+  });
+
+  it('exports UTF-8 BOM CSV from SQLite via exportCsvResource', async () => {
+    const exported = await exportCsvResource('products');
+    expect(exported.filename).toMatch(/^products_\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(exported.content.startsWith(UTF8_BOM)).toBe(true);
+
+    const parsed = parseCsv(exported.content);
+    const products = await getProductsWithDetails();
+    expect(parsed.length).toBe(products.length);
+    expect(parsed.some((row) => row.id === 'prod_01')).toBe(true);
   });
 
   it('deducts multi-unit sale in FEFO order and updates nearest expiry', async () => {
@@ -189,88 +202,6 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     customers = await getCustomers();
     lan = customers.find((c) => c.id === 'cust_03')!;
     expect(lan.total_debt).toBe(0);
-  });
-
-  it('persists cups_printer_name and direct_cups_print in settings.csv', async () => {
-    const updated = await updateSettings({
-      cups_printer_name: 'Xprinter_POS-58',
-      direct_cups_print: true,
-    });
-    expect(updated.cups_printer_name).toBe('Xprinter_POS-58');
-    expect(updated.direct_cups_print).toBe(true);
-
-    const reloaded = await getSettings();
-    expect(reloaded.cups_printer_name).toBe('Xprinter_POS-58');
-    expect(reloaded.direct_cups_print).toBe(true);
-
-    const rawSettings = await fs.readFile(path.join(tmpDir, 'settings.csv'), 'utf8');
-    expect(rawSettings).toContain('cups_printer_name,Xprinter_POS-58');
-    expect(rawSettings).toContain('direct_cups_print,true');
-  });
-
-  it('renders tight-fit K58 PDFs with dynamic height and VietQR support', async () => {
-    const settings = await getSettings();
-    const makeOrder = (itemCount: number, paymentMethod: Order['payment_method']): Order => ({
-      id: `ord_pdf_${itemCount}_${paymentMethod}`,
-      order_code: `HD-PDF-${itemCount}`,
-      created_at: '2026-12-06T03:00:00Z',
-      customer_id: '',
-      customer_name: 'Chị Hương (Quận 5)',
-      subtotal: itemCount * 25000,
-      discount_type: 'amount',
-      discount_value: 0,
-      discount_amount: 0,
-      total: itemCount * 25000,
-      payment_method: paymentMethod,
-      paid_amount: itemCount * 25000,
-      change_amount: 0,
-      debt_amount: 0,
-      total_cost: itemCount * 20000,
-      profit: itemCount * 5000,
-      status: 'completed',
-      voided_at: '',
-      void_reason: '',
-      note: '',
-      items: Array.from({ length: itemCount }, (_, idx) => ({
-        id: `oi_${idx}`,
-        order_id: `ord_pdf_${itemCount}_${paymentMethod}`,
-        order_code: `HD-PDF-${itemCount}`,
-        product_id: `prod_${idx}`,
-        product_name: `Sản phẩm tiếng Việt có dấu số ${idx + 1} (Đóng gói)`,
-        unit_name: 'Gói',
-        conversion_rate: 1,
-        quantity: 2,
-        base_quantity: 2,
-        unit_price: 12500,
-        unit_cost: 10000,
-        line_total: 25000,
-        line_profit: 5000,
-        batch_allocations: [],
-      })),
-    });
-
-    const pdf1Path = path.join(tmpDir, 'receipt-1.pdf');
-    const pdf5Path = path.join(tmpDir, 'receipt-5.pdf');
-    const pdfQrPath = path.join(tmpDir, 'receipt-qr.pdf');
-
-    const res1 = await renderOrderPdf(makeOrder(1, 'cash'), settings, pdf1Path);
-    const res5 = await renderOrderPdf(makeOrder(5, 'cash'), settings, pdf5Path);
-    const resQr = await renderOrderPdf(makeOrder(1, 'transfer'), settings, pdfQrPath);
-
-    const [buf1, buf5, bufQr] = await Promise.all([
-      fs.readFile(pdf1Path),
-      fs.readFile(pdf5Path),
-      fs.readFile(pdfQrPath),
-    ]);
-
-    expect(buf1.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-    expect(buf5.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-    expect(bufQr.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-
-    expect(res1.heightMm).toBeGreaterThan(20);
-    expect(res5.heightMm).toBeGreaterThan(res1.heightMm);
-    expect(resQr.heightMm).toBeGreaterThan(res1.heightMm);
-    expect(bufQr.length).toBeGreaterThan(buf1.length);
   });
 
   it('maps Open Food Facts & Open Beauty Facts products to Vietnamese POS categories and units', () => {
@@ -463,7 +394,7 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(reloaded.google_cse_cx).toBe('test-cx');
   });
 
-  it('validates cart quantity drafts safely without zeroing items and persists ui_scale', async () => {
+  it('validates cart quantity drafts safely without zeroing items', () => {
     expect(isValidQtyDraft('', false)).toBe(true);
     expect(isValidQtyDraft('12', false)).toBe(true);
     expect(isValidQtyDraft('1.5', false)).toBe(false);
@@ -476,18 +407,6 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(parsePositiveQtyDraft('0.', true)).toBeNull();
     expect(parsePositiveQtyDraft('0,5', true)).toBe(0.5);
     expect(parsePositiveQtyDraft('12', false)).toBe(12);
-
-    const initial = await getSettings();
-    expect(initial.ui_scale).toBe('medium');
-
-    await updateSettings({ ui_scale: 'large' });
-    expect((await getSettings()).ui_scale).toBe('large');
-
-    await updateSettings({ ui_scale: 'small' });
-    expect((await getSettings()).ui_scale).toBe('small');
-
-    await updateSettings({ ui_scale: 'invalid' as never });
-    expect((await getSettings()).ui_scale).toBe('small');
   });
 
   it('parses bulk paste rows, computes markup prices, and strictly rejects duplicate barcodes on bulkCreateProducts', async () => {
@@ -665,35 +584,36 @@ describe('CSV Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
   });
 });
 
-describe('CSV Store: Safe ensureInitialized', () => {
+describe('SQLite Store: ensureInitialized & Legacy CSV Migration', () => {
   let tmpDir: string;
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'taphoa-pos-init-test-'));
     process.env.POS_DATA_DIR = tmpDir;
+    closeDb();
   });
 
   afterEach(async () => {
+    closeDb();
     delete process.env.POS_DATA_DIR;
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  async function expectAllTablesExist(dir: string): Promise<void> {
-    for (const table of Object.keys(HEADERS)) {
-      await expect(fs.access(path.join(dir, `${table}.csv`))).resolves.toBeUndefined();
-    }
-  }
-
-  it('seeds all 9 CSV files when the data directory is empty', async () => {
+  it('seeds pos.db with demo data when the data directory is empty', async () => {
     await ensureInitialized();
 
-    await expectAllTablesExist(tmpDir);
+    await expect(fs.access(path.join(tmpDir, 'pos.db'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tmpDir, 'products.csv'))).rejects.toThrow();
     expect((await getProductsWithDetails()).length).toBeGreaterThan(0);
     expect((await getCustomers()).length).toBeGreaterThan(0);
   });
 
-  it('preserves existing customers and settings and creates empty tables when products.csv is missing', async () => {
-    await writeCsvAtomic(path.join(tmpDir, 'customers.csv'), HEADERS.customers, [
+  it('migrates legacy CSVs into pos.db once without touching CSV files or injecting demo data', async () => {
+    const customersCsvPath = path.join(tmpDir, 'customers.csv');
+    const settingsCsvPath = path.join(tmpDir, 'settings.csv');
+    const productsCsvPath = path.join(tmpDir, 'products.csv');
+
+    await writeCsvAtomic(customersCsvPath, HEADERS.customers, [
       {
         id: 'cust_custom_1',
         name: 'Chị Lan Custom',
@@ -705,25 +625,10 @@ describe('CSV Store: Safe ensureInitialized', () => {
         updated_at: '2026-12-01T00:00:00Z',
       },
     ]);
-    await writeCsvAtomic(path.join(tmpDir, 'settings.csv'), HEADERS.settings, [
+    await writeCsvAtomic(settingsCsvPath, HEADERS.settings, [
       { key: 'store_name', value: 'Tạp Hóa Riêng Tư' },
     ]);
-
-    await ensureInitialized();
-
-    const customers = await getCustomers();
-    expect(customers).toHaveLength(1);
-    expect(customers[0].id).toBe('cust_custom_1');
-    expect(customers[0].name).toBe('Chị Lan Custom');
-    expect(customers[0].total_debt).toBe(15000);
-
-    expect((await getSettings()).store_name).toBe('Tạp Hóa Riêng Tư');
-    await expectAllTablesExist(tmpDir);
-    expect(await getProductsWithDetails()).toEqual([]);
-  });
-
-  it('preserves existing products.csv and populates default settings and remaining CSVs when partial', async () => {
-    await writeCsvAtomic(path.join(tmpDir, 'products.csv'), HEADERS.products, [
+    await writeCsvAtomic(productsCsvPath, HEADERS.products, [
       {
         id: 'prod_custom_1',
         sku: 'CUSTOM01',
@@ -743,7 +648,23 @@ describe('CSV Store: Safe ensureInitialized', () => {
       },
     ]);
 
+    const [beforeCustomers, beforeSettings, beforeProducts] = await Promise.all([
+      fs.readFile(customersCsvPath, 'utf8'),
+      fs.readFile(settingsCsvPath, 'utf8'),
+      fs.readFile(productsCsvPath, 'utf8'),
+    ]);
+
     await ensureInitialized();
+
+    await expect(fs.access(path.join(tmpDir, 'pos.db'))).resolves.toBeUndefined();
+
+    const customers = await getCustomers();
+    expect(customers).toHaveLength(1);
+    expect(customers[0].id).toBe('cust_custom_1');
+    expect(customers[0].name).toBe('Chị Lan Custom');
+    expect(customers[0].total_debt).toBe(15000);
+
+    expect((await getSettings()).store_name).toBe('Tạp Hóa Riêng Tư');
 
     const products = await getProductsWithDetails();
     expect(products).toHaveLength(1);
@@ -751,14 +672,54 @@ describe('CSV Store: Safe ensureInitialized', () => {
     expect(products[0].name).toBe('Sản Phẩm Riêng');
     expect(products[0].current_stock).toBe(12);
 
-    expect((await getSettings()).store_name.length).toBeGreaterThan(0);
-    await expectAllTablesExist(tmpDir);
+    const [afterCustomers, afterSettings, afterProducts] = await Promise.all([
+      fs.readFile(customersCsvPath, 'utf8'),
+      fs.readFile(settingsCsvPath, 'utf8'),
+      fs.readFile(productsCsvPath, 'utf8'),
+    ]);
+    expect(afterCustomers).toBe(beforeCustomers);
+    expect(afterSettings).toBe(beforeSettings);
+    expect(afterProducts).toBe(beforeProducts);
+
+    await updateSettings({ store_name: 'Tạp Hóa Đã Cập Nhật' });
+    closeDb();
+    await ensureInitialized();
+
+    expect((await getSettings()).store_name).toBe('Tạp Hóa Đã Cập Nhật');
+    expect(await getCustomers()).toHaveLength(1);
+    expect(await getProductsWithDetails()).toHaveLength(1);
+  });
+
+  it('migrates partial legacy CSVs without injecting demo products when products.csv is absent', async () => {
+    await writeCsvAtomic(path.join(tmpDir, 'customers.csv'), HEADERS.customers, [
+      {
+        id: 'cust_partial_1',
+        name: 'Anh Hùng',
+        phone: '0987654321',
+        address: '12 Hai Bà Trưng',
+        total_debt: '25000',
+        note: '',
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ]);
+    await writeCsvAtomic(path.join(tmpDir, 'settings.csv'), HEADERS.settings, [
+      { key: 'store_name', value: 'Tạp Hóa Partial' },
+    ]);
+
+    await ensureInitialized();
+
+    const customers = await getCustomers();
+    expect(customers).toHaveLength(1);
+    expect(customers[0].id).toBe('cust_partial_1');
+    expect((await getSettings()).store_name).toBe('Tạp Hóa Partial');
+    expect(await getProductsWithDetails()).toEqual([]);
   });
 
   it('handles concurrent startup ensureInitialized calls on an empty directory cleanly', async () => {
     await Promise.all([ensureInitialized(), ensureInitialized()]);
 
-    await expectAllTablesExist(tmpDir);
+    await expect(fs.access(path.join(tmpDir, 'pos.db'))).resolves.toBeUndefined();
     const products = await getProductsWithDetails();
     expect(products.length).toBeGreaterThan(0);
   });

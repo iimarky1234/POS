@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
+import fs from 'node:fs';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   addDaysToDateStr,
   daysUntilExpiry,
@@ -32,8 +33,11 @@ import type {
   StoreSettings,
   UpsertProductInput,
 } from '../shared/types.ts';
-import { parseCsv, readCsvFile, stringifyCsv, withWriteLock, writeCsvAtomic } from './csv.ts';
+import { parseCsv, stringifyCsv } from './csv.ts';
+import { closeDb, getDataDir, getDb, getDbPath, runInTransaction } from './db.ts';
 import { buildSeedData } from './seed.ts';
+
+export { closeDb, getDataDir, getDbPath };
 
 export const HEADERS = {
   products: [
@@ -149,159 +153,159 @@ export const HEADERS = {
   settings: ['key', 'value'],
 };
 
+type TableName = keyof typeof HEADERS;
+const TABLE_NAMES = Object.keys(HEADERS) as TableName[];
+
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
 }
 
-export function getDataDir(): string {
-  return process.env.POS_DATA_DIR || path.resolve(process.cwd(), 'data');
+function toBool(v: unknown): boolean {
+  return v === true || v === 1 || v === 'true' || v === '1';
 }
 
-function fileFor(name: keyof typeof HEADERS): string {
-  return path.join(getDataDir(), `${name}.csv`);
-}
-
-function toBool(v: string): boolean {
-  return v === 'true' || v === '1';
-}
-
-function toNum(v: string, fallback = 0): number {
+function toNum(v: unknown, fallback = 0): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
 
-function parseProducts(rows: Record<string, string>[]): Product[] {
+function str(v: unknown, fallback = ''): string {
+  return v === null || v === undefined ? fallback : String(v);
+}
+
+function parseProducts(rows: Record<string, unknown>[]): Product[] {
   return rows.map((r) => ({
-    id: r.id,
-    sku: r.sku,
-    barcode: r.barcode,
-    name: r.name,
-    category: r.category,
-    base_unit: r.base_unit,
+    id: str(r.id),
+    sku: str(r.sku),
+    barcode: str(r.barcode),
+    name: str(r.name),
+    category: str(r.category),
+    base_unit: str(r.base_unit),
     cost_price: toNum(r.cost_price),
     sell_price: toNum(r.sell_price),
     current_stock: roundQty(toNum(r.current_stock)),
     min_stock: toNum(r.min_stock),
-    nearest_expiry_date: r.nearest_expiry_date || '',
+    nearest_expiry_date: str(r.nearest_expiry_date),
     is_quick_access: toBool(r.is_quick_access),
     allow_decimal: toBool(r.allow_decimal),
-    created_at: r.created_at,
-    updated_at: r.updated_at,
+    created_at: str(r.created_at),
+    updated_at: str(r.updated_at),
   }));
 }
 
-function parseUnits(rows: Record<string, string>[]): ProductUnit[] {
+function parseUnits(rows: Record<string, unknown>[]): ProductUnit[] {
   return rows.map((r) => ({
-    id: r.id,
-    product_id: r.product_id,
-    unit_name: r.unit_name,
+    id: str(r.id),
+    product_id: str(r.product_id),
+    unit_name: str(r.unit_name),
     conversion_rate: toNum(r.conversion_rate, 1),
     sell_price: toNum(r.sell_price),
-    barcode: r.barcode || '',
+    barcode: str(r.barcode),
   }));
 }
 
-function parseBatches(rows: Record<string, string>[]): Batch[] {
+function parseBatches(rows: Record<string, unknown>[]): Batch[] {
   return rows.map((r) => ({
-    id: r.id,
-    product_id: r.product_id,
-    batch_code: r.batch_code,
-    expiry_date: r.expiry_date || '',
+    id: str(r.id),
+    product_id: str(r.product_id),
+    batch_code: str(r.batch_code),
+    expiry_date: str(r.expiry_date),
     initial_qty: roundQty(toNum(r.initial_qty)),
     remaining_qty: roundQty(toNum(r.remaining_qty)),
     cost_price: toNum(r.cost_price),
-    supplier: r.supplier || '',
-    received_at: r.received_at,
+    supplier: str(r.supplier),
+    received_at: str(r.received_at),
   }));
 }
 
-function parseStockLogs(rows: Record<string, string>[]): StockLog[] {
+function parseStockLogs(rows: Record<string, unknown>[]): StockLog[] {
   return rows.map((r) => ({
-    id: r.id,
-    product_id: r.product_id,
-    product_name: r.product_name,
-    type: r.type as StockLog['type'],
+    id: str(r.id),
+    product_id: str(r.product_id),
+    product_name: str(r.product_name),
+    type: str(r.type) as StockLog['type'],
     qty_delta: roundQty(toNum(r.qty_delta)),
     unit_cost: toNum(r.unit_cost),
-    batch_code: r.batch_code || '',
-    expiry_date: r.expiry_date || '',
-    supplier: r.supplier || '',
-    reason: r.reason || '',
-    ref_id: r.ref_id || '',
-    created_at: r.created_at,
+    batch_code: str(r.batch_code),
+    expiry_date: str(r.expiry_date),
+    supplier: str(r.supplier),
+    reason: str(r.reason),
+    ref_id: str(r.ref_id),
+    created_at: str(r.created_at),
   }));
 }
 
-function parseCustomers(rows: Record<string, string>[]): Customer[] {
+function parseCustomers(rows: Record<string, unknown>[]): Customer[] {
   return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    phone: r.phone || '',
-    address: r.address || '',
+    id: str(r.id),
+    name: str(r.name),
+    phone: str(r.phone),
+    address: str(r.address),
     total_debt: roundVND(toNum(r.total_debt)),
-    note: r.note || '',
-    created_at: r.created_at,
-    updated_at: r.updated_at,
+    note: str(r.note),
+    created_at: str(r.created_at),
+    updated_at: str(r.updated_at),
   }));
 }
 
-function parseDebtTransactions(rows: Record<string, string>[]): DebtTransaction[] {
+function parseDebtTransactions(rows: Record<string, unknown>[]): DebtTransaction[] {
   return rows.map((r) => ({
-    id: r.id,
-    customer_id: r.customer_id,
-    customer_name: r.customer_name,
-    type: r.type as DebtTransaction['type'],
+    id: str(r.id),
+    customer_id: str(r.customer_id),
+    customer_name: str(r.customer_name),
+    type: str(r.type) as DebtTransaction['type'],
     amount: roundVND(toNum(r.amount)),
     balance_after: roundVND(toNum(r.balance_after)),
-    order_id: r.order_id || '',
-    payment_method: r.payment_method || '',
-    note: r.note || '',
-    created_at: r.created_at,
+    order_id: str(r.order_id),
+    payment_method: str(r.payment_method),
+    note: str(r.note),
+    created_at: str(r.created_at),
   }));
 }
 
-function parseOrders(rows: Record<string, string>[]): Order[] {
+function parseOrders(rows: Record<string, unknown>[]): Order[] {
   return rows.map((r) => ({
-    id: r.id,
-    order_code: r.order_code,
-    created_at: r.created_at,
-    customer_id: r.customer_id || '',
-    customer_name: r.customer_name || 'Khách lẻ',
+    id: str(r.id),
+    order_code: str(r.order_code),
+    created_at: str(r.created_at),
+    customer_id: str(r.customer_id),
+    customer_name: str(r.customer_name) || 'Khách lẻ',
     subtotal: roundVND(toNum(r.subtotal)),
-    discount_type: (r.discount_type as Order['discount_type']) || 'amount',
+    discount_type: (str(r.discount_type) as Order['discount_type']) || 'amount',
     discount_value: toNum(r.discount_value),
     discount_amount: roundVND(toNum(r.discount_amount)),
     total: roundVND(toNum(r.total)),
-    payment_method: (r.payment_method as Order['payment_method']) || 'cash',
+    payment_method: (str(r.payment_method) as Order['payment_method']) || 'cash',
     paid_amount: roundVND(toNum(r.paid_amount)),
     change_amount: roundVND(toNum(r.change_amount)),
     debt_amount: roundVND(toNum(r.debt_amount)),
     total_cost: roundVND(toNum(r.total_cost)),
     profit: roundVND(toNum(r.profit)),
-    status: (r.status as Order['status']) || 'completed',
-    voided_at: r.voided_at || '',
-    void_reason: r.void_reason || '',
-    note: r.note || '',
+    status: (str(r.status) as Order['status']) || 'completed',
+    voided_at: str(r.voided_at),
+    void_reason: str(r.void_reason),
+    note: str(r.note),
   }));
 }
 
-function parseOrderItems(rows: Record<string, string>[]): OrderItem[] {
+function parseOrderItems(rows: Record<string, unknown>[]): OrderItem[] {
   return rows.map((r) => {
     let batchAllocations: BatchAllocation[] = [];
-    if (r.batch_allocations_json) {
+    const rawJson = str(r.batch_allocations_json);
+    if (rawJson) {
       try {
-        batchAllocations = JSON.parse(r.batch_allocations_json);
+        batchAllocations = JSON.parse(rawJson);
       } catch {
         batchAllocations = [];
       }
     }
     return {
-      id: r.id,
-      order_id: r.order_id,
-      order_code: r.order_code,
-      product_id: r.product_id,
-      product_name: r.product_name,
-      unit_name: r.unit_name,
+      id: str(r.id),
+      order_id: str(r.order_id),
+      order_code: str(r.order_code),
+      product_id: str(r.product_id),
+      product_name: str(r.product_name),
+      unit_name: str(r.unit_name),
       conversion_rate: toNum(r.conversion_rate, 1),
       quantity: roundQty(toNum(r.quantity)),
       base_quantity: roundQty(toNum(r.base_quantity)),
@@ -314,14 +318,7 @@ function parseOrderItems(rows: Record<string, string>[]): OrderItem[] {
   });
 }
 
-function serializeOrderItems(items: OrderItem[]): Record<string, unknown>[] {
-  return items.map((item) => ({
-    ...item,
-    batch_allocations_json: JSON.stringify(item.batch_allocations || []),
-  }));
-}
-
-function parseSettings(rows: Record<string, string>[]): StoreSettings {
+function parseSettings(rows: Array<{ key: string; value: string }>): StoreSettings {
   const map: Record<string, string> = {};
   for (const r of rows) {
     map[r.key] = r.value;
@@ -338,18 +335,12 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
   const ai_provider: StoreSettings['ai_provider'] =
     map.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'gemini';
 
-  const rawScale = map.ui_scale;
-  const ui_scale: StoreSettings['ui_scale'] =
-    rawScale === 'small' || rawScale === 'large' ? rawScale : 'medium';
-
   return {
     store_name: map.store_name || 'Tạp Hóa Minh Anh',
     store_address: map.store_address || '128 Nguyễn Trãi, P.3, Q.5, TP.HCM',
     store_phone: map.store_phone || '0909 888 666',
     receipt_footer: map.receipt_footer || 'Cảm ơn quý khách! Hẹn gặp lại!',
     auto_print_k58: map.auto_print_k58 === 'true',
-    cups_printer_name: map.cups_printer_name || '',
-    direct_cups_print: map.direct_cups_print === 'true',
     bank_bin: map.bank_bin || '970422',
     bank_account_no: map.bank_account_no || '0909888666',
     bank_account_name: map.bank_account_name || 'NGUYEN MINH ANH',
@@ -361,15 +352,7 @@ function parseSettings(rows: Record<string, string>[]): StoreSettings {
     ai_api_key: map.ai_api_key || '',
     ai_model: map.ai_model || '',
     ai_base_url: map.ai_base_url || '',
-    ui_scale,
   };
-}
-
-function serializeSettings(settings: StoreSettings): Record<string, unknown>[] {
-  return Object.entries(settings).map(([key, value]) => ({
-    key,
-    value: String(value),
-  }));
 }
 
 function syncProductSummary(product: Product, batches: Batch[]): void {
@@ -398,161 +381,487 @@ function sortBatchesFefo(batches: Batch[]): Batch[] {
   });
 }
 
-type TableName = keyof typeof HEADERS;
-const TABLE_NAMES = Object.keys(HEADERS) as TableName[];
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
-      return false;
-    }
-    throw err;
+function insertProducts(db: DatabaseSync, items: Product[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO products (
+      id, sku, barcode, name, category, base_unit, cost_price, sell_price,
+      current_stock, min_stock, nearest_expiry_date, is_quick_access, allow_decimal,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const p of items) {
+    stmt.run(
+      p.id,
+      p.sku,
+      p.barcode,
+      p.name,
+      p.category,
+      p.base_unit,
+      p.cost_price,
+      p.sell_price,
+      p.current_stock,
+      p.min_stock,
+      p.nearest_expiry_date,
+      p.is_quick_access ? 1 : 0,
+      p.allow_decimal ? 1 : 0,
+      p.created_at,
+      p.updated_at
+    );
   }
 }
 
-async function writeSeedDataUnlocked(): Promise<void> {
+function insertUnits(db: DatabaseSync, items: ProductUnit[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO product_units (id, product_id, unit_name, conversion_rate, sell_price, barcode)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  for (const u of items) {
+    stmt.run(u.id, u.product_id, u.unit_name, u.conversion_rate, u.sell_price, u.barcode);
+  }
+}
+
+function insertBatches(db: DatabaseSync, items: Batch[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO batches (
+      id, product_id, batch_code, expiry_date, initial_qty, remaining_qty,
+      cost_price, supplier, received_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const b of items) {
+    stmt.run(
+      b.id,
+      b.product_id,
+      b.batch_code,
+      b.expiry_date,
+      b.initial_qty,
+      b.remaining_qty,
+      b.cost_price,
+      b.supplier,
+      b.received_at
+    );
+  }
+}
+
+function insertStockLogs(db: DatabaseSync, items: StockLog[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO stock_logs (
+      id, product_id, product_name, type, qty_delta, unit_cost, batch_code,
+      expiry_date, supplier, reason, ref_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const l of items) {
+    stmt.run(
+      l.id,
+      l.product_id,
+      l.product_name,
+      l.type,
+      l.qty_delta,
+      l.unit_cost,
+      l.batch_code,
+      l.expiry_date,
+      l.supplier,
+      l.reason,
+      l.ref_id,
+      l.created_at
+    );
+  }
+}
+
+function insertCustomers(db: DatabaseSync, items: Customer[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO customers (id, name, phone, address, total_debt, note, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const c of items) {
+    stmt.run(c.id, c.name, c.phone, c.address, c.total_debt, c.note, c.created_at, c.updated_at);
+  }
+}
+
+function insertDebtTransactions(db: DatabaseSync, items: DebtTransaction[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO debt_transactions (
+      id, customer_id, customer_name, type, amount, balance_after,
+      order_id, payment_method, note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const t of items) {
+    stmt.run(
+      t.id,
+      t.customer_id,
+      t.customer_name,
+      t.type,
+      t.amount,
+      t.balance_after,
+      t.order_id,
+      t.payment_method,
+      t.note,
+      t.created_at
+    );
+  }
+}
+
+function insertOrders(db: DatabaseSync, items: Order[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO orders (
+      id, order_code, created_at, customer_id, customer_name, subtotal,
+      discount_type, discount_value, discount_amount, total, payment_method,
+      paid_amount, change_amount, debt_amount, total_cost, profit, status,
+      voided_at, void_reason, note
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const o of items) {
+    stmt.run(
+      o.id,
+      o.order_code,
+      o.created_at,
+      o.customer_id,
+      o.customer_name,
+      o.subtotal,
+      o.discount_type,
+      o.discount_value,
+      o.discount_amount,
+      o.total,
+      o.payment_method,
+      o.paid_amount,
+      o.change_amount,
+      o.debt_amount,
+      o.total_cost,
+      o.profit,
+      o.status,
+      o.voided_at,
+      o.void_reason,
+      o.note
+    );
+  }
+}
+
+function insertOrderItems(db: DatabaseSync, items: OrderItem[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO order_items (
+      id, order_id, order_code, product_id, product_name, unit_name,
+      conversion_rate, quantity, base_quantity, unit_price, unit_cost,
+      line_total, line_profit, batch_allocations_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const item of items) {
+    stmt.run(
+      item.id,
+      item.order_id,
+      item.order_code,
+      item.product_id,
+      item.product_name,
+      item.unit_name,
+      item.conversion_rate,
+      item.quantity,
+      item.base_quantity,
+      item.unit_price,
+      item.unit_cost,
+      item.line_total,
+      item.line_profit,
+      JSON.stringify(item.batch_allocations || [])
+    );
+  }
+}
+
+function saveSettingsRows(db: DatabaseSync, settings: StoreSettings): void {
+  db.exec('DELETE FROM settings');
+  const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
+  for (const [key, value] of Object.entries(settings)) {
+    stmt.run(key, String(value));
+  }
+}
+
+function clearAllDataTables(db: DatabaseSync): void {
+  db.exec(`
+    DELETE FROM order_items;
+    DELETE FROM orders;
+    DELETE FROM debt_transactions;
+    DELETE FROM customers;
+    DELETE FROM stock_logs;
+    DELETE FROM batches;
+    DELETE FROM product_units;
+    DELETE FROM products;
+    DELETE FROM settings;
+  `);
+}
+
+function writeSeedDataTx(db: DatabaseSync): void {
   const seed = buildSeedData();
-  await writeCsvAtomic(fileFor('products'), HEADERS.products, seed.products as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, seed.units as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('batches'), HEADERS.batches, seed.batches as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, seed.stockLogs as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('customers'), HEADERS.customers, seed.customers as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, seed.debtTransactions as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('orders'), HEADERS.orders, seed.orders as unknown as Record<string, unknown>[]);
-  await writeCsvAtomic(fileFor('order_items'), HEADERS.order_items, serializeOrderItems(seed.orderItems));
-  await writeCsvAtomic(fileFor('settings'), HEADERS.settings, serializeSettings(seed.settings));
+  insertProducts(db, seed.products);
+  insertUnits(db, seed.units);
+  insertBatches(db, seed.batches);
+  insertStockLogs(db, seed.stockLogs);
+  insertCustomers(db, seed.customers);
+  insertDebtTransactions(db, seed.debtTransactions);
+  insertOrders(db, seed.orders);
+  insertOrderItems(db, seed.orderItems);
+  saveSettingsRows(db, seed.settings);
+  db.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('initialized', 'seeded')").run();
+}
+
+function readLegacyCsvSync(dataDir: string, table: TableName): Record<string, string>[] {
+  const csvPath = path.join(dataDir, `${table}.csv`);
+  if (!fs.existsSync(csvPath)) return [];
+  return parseCsv(fs.readFileSync(csvPath, 'utf8'));
 }
 
 export async function ensureInitialized(): Promise<void> {
-  const initialExists = await Promise.all(
-    TABLE_NAMES.map((table) => fileExists(fileFor(table)))
-  );
-  if (initialExists.every(Boolean)) {
-    return;
-  }
+  const db = getDb();
+  const initialized = db.prepare("SELECT value FROM _meta WHERE key = 'initialized'").get() as
+    | { value: string }
+    | undefined;
+  if (initialized) return;
 
-  return withWriteLock(async () => {
-    const exists = await Promise.all(
-      TABLE_NAMES.map((table) => fileExists(fileFor(table)))
+  runInTransaction(db, () => {
+    const recheck = db.prepare("SELECT value FROM _meta WHERE key = 'initialized'").get() as
+      | { value: string }
+      | undefined;
+    if (recheck) return;
+
+    const dataDir = getDataDir();
+    const hasLegacyCsv = TABLE_NAMES.some((table) =>
+      fs.existsSync(path.join(dataDir, `${table}.csv`))
     );
-    const missing = TABLE_NAMES.filter((_, i) => !exists[i]);
-    if (missing.length === 0) {
+
+    if (!hasLegacyCsv) {
+      clearAllDataTables(db);
+      writeSeedDataTx(db);
       return;
     }
-    if (missing.length === TABLE_NAMES.length) {
-      await writeSeedDataUnlocked();
-      return;
-    }
-    for (const table of missing) {
-      if (table === 'settings') {
-        await writeCsvAtomic(
-          fileFor('settings'),
-          HEADERS.settings,
-          serializeSettings(parseSettings([]))
-        );
-      } else {
-        await writeCsvAtomic(fileFor(table), HEADERS[table], []);
-      }
-    }
+
+    const products = parseProducts(readLegacyCsvSync(dataDir, 'products'));
+    const productIds = new Set(products.map((p) => p.id));
+    const units = parseUnits(readLegacyCsvSync(dataDir, 'product_units')).filter((u) =>
+      productIds.has(u.product_id)
+    );
+    const batches = parseBatches(readLegacyCsvSync(dataDir, 'batches')).filter((b) =>
+      productIds.has(b.product_id)
+    );
+    const stockLogs = parseStockLogs(readLegacyCsvSync(dataDir, 'stock_logs'));
+    const customers = parseCustomers(readLegacyCsvSync(dataDir, 'customers'));
+    const debtTransactions = parseDebtTransactions(
+      readLegacyCsvSync(dataDir, 'debt_transactions')
+    );
+    const orders = parseOrders(readLegacyCsvSync(dataDir, 'orders'));
+    const orderIds = new Set(orders.map((o) => o.id));
+    const orderItems = parseOrderItems(readLegacyCsvSync(dataDir, 'order_items')).filter((i) =>
+      orderIds.has(i.order_id)
+    );
+    const settingsRows = readLegacyCsvSync(dataDir, 'settings').map((r) => ({
+      key: r.key ?? '',
+      value: r.value ?? '',
+    }));
+    const settings = parseSettings(settingsRows);
+
+    clearAllDataTables(db);
+    insertProducts(db, products);
+    insertUnits(db, units);
+    insertBatches(db, batches);
+    insertStockLogs(db, stockLogs);
+    insertCustomers(db, customers);
+    insertDebtTransactions(db, debtTransactions);
+    insertOrders(db, orders);
+    insertOrderItems(db, orderItems);
+    saveSettingsRows(db, settings);
+
+    db.prepare(
+      "INSERT OR REPLACE INTO _meta (key, value) VALUES ('initialized', 'migrated_from_csv')"
+    ).run();
   });
 }
 
 export async function resetDemoData(): Promise<void> {
-  return withWriteLock(() => writeSeedDataUnlocked());
+  const db = getDb();
+  runInTransaction(db, () => {
+    clearAllDataTables(db);
+    writeSeedDataTx(db);
+  });
 }
 
 export async function getProductsWithDetails(): Promise<ProductWithDetails[]> {
   await ensureInitialized();
-  const [prodRows, unitRows, batchRows] = await Promise.all([
-    readCsvFile(fileFor('products')),
-    readCsvFile(fileFor('product_units')),
-    readCsvFile(fileFor('batches')),
-  ]);
-  const products = parseProducts(prodRows);
-  const units = parseUnits(unitRows);
-  const batches = parseBatches(batchRows);
+  const db = getDb();
+  const products = parseProducts(
+    db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+  );
+  const units = parseUnits(
+    db.prepare('SELECT * FROM product_units').all() as Record<string, unknown>[]
+  );
+  const batches = parseBatches(
+    db.prepare('SELECT * FROM batches WHERE remaining_qty > 0').all() as Record<string, unknown>[]
+  );
+
+  const unitsByProduct = new Map<string, ProductUnit[]>();
+  for (const u of units) {
+    const list = unitsByProduct.get(u.product_id);
+    if (list) list.push(u);
+    else unitsByProduct.set(u.product_id, [u]);
+  }
+
+  const batchesByProduct = new Map<string, Batch[]>();
+  for (const b of batches) {
+    const list = batchesByProduct.get(b.product_id);
+    if (list) list.push(b);
+    else batchesByProduct.set(b.product_id, [b]);
+  }
 
   return products.map((p) => ({
     ...p,
-    units: units.filter((u) => u.product_id === p.id),
-    batches: sortBatchesFefo(batches.filter((b) => b.product_id === p.id && b.remaining_qty > 0)),
+    units: unitsByProduct.get(p.id) || [],
+    batches: sortBatchesFefo(batchesByProduct.get(p.id) || []),
   }));
 }
 
 export async function getCustomers(): Promise<Customer[]> {
   await ensureInitialized();
-  const rows = await readCsvFile(fileFor('customers'));
+  const db = getDb();
+  const rows = db.prepare('SELECT * FROM customers').all() as Record<string, unknown>[];
   return parseCustomers(rows);
 }
 
 export async function getOrdersWithItems(): Promise<Order[]> {
   await ensureInitialized();
-  const [orderRows, itemRows] = await Promise.all([
-    readCsvFile(fileFor('orders')),
-    readCsvFile(fileFor('order_items')),
-  ]);
-  const orders = parseOrders(orderRows);
-  const items = parseOrderItems(itemRows);
+  const db = getDb();
+  const orders = parseOrders(
+    db.prepare('SELECT * FROM orders').all() as Record<string, unknown>[]
+  );
+  const items = parseOrderItems(
+    db.prepare('SELECT * FROM order_items').all() as Record<string, unknown>[]
+  );
+
+  const itemsByOrder = new Map<string, OrderItem[]>();
+  for (const item of items) {
+    const list = itemsByOrder.get(item.order_id);
+    if (list) list.push(item);
+    else itemsByOrder.set(item.order_id, [item]);
+  }
+
   return orders
     .map((o) => ({
       ...o,
-      items: items.filter((i) => i.order_id === o.id),
+      items: itemsByOrder.get(o.id) || [],
     }))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export async function getSettings(): Promise<StoreSettings> {
   await ensureInitialized();
-  const rows = await readCsvFile(fileFor('settings'));
+  const db = getDb();
+  const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
+    key: string;
+    value: string;
+  }>;
   return parseSettings(rows);
 }
 
 export async function updateSettings(partial: Partial<StoreSettings>): Promise<StoreSettings> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const current = parseSettings(await readCsvFile(fileFor('settings')));
-    const nextUiScale: StoreSettings['ui_scale'] =
-      partial.ui_scale !== undefined
-        ? partial.ui_scale === 'small' ||
-          partial.ui_scale === 'medium' ||
-          partial.ui_scale === 'large'
-          ? partial.ui_scale
-          : current.ui_scale || 'medium'
-        : current.ui_scale;
-    const next: StoreSettings = { ...current, ...partial, ui_scale: nextUiScale };
-    await writeCsvAtomic(fileFor('settings'), HEADERS.settings, serializeSettings(next));
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
+      key: string;
+      value: string;
+    }>;
+    const current = parseSettings(rows);
+
+    const search_provider: StoreSettings['search_provider'] =
+      partial.search_provider === 'auto' ||
+      partial.search_provider === 'ai' ||
+      partial.search_provider === 'serper' ||
+      partial.search_provider === 'google_cse' ||
+      partial.search_provider === 'openfacts'
+        ? partial.search_provider
+        : current.search_provider;
+
+    const ai_provider: StoreSettings['ai_provider'] =
+      partial.ai_provider === 'gemini' || partial.ai_provider === 'openai_compatible'
+        ? partial.ai_provider
+        : current.ai_provider;
+
+    const next: StoreSettings = {
+      store_name:
+        partial.store_name !== undefined ? String(partial.store_name) : current.store_name,
+      store_address:
+        partial.store_address !== undefined
+          ? String(partial.store_address)
+          : current.store_address,
+      store_phone:
+        partial.store_phone !== undefined ? String(partial.store_phone) : current.store_phone,
+      receipt_footer:
+        partial.receipt_footer !== undefined
+          ? String(partial.receipt_footer)
+          : current.receipt_footer,
+      auto_print_k58:
+        partial.auto_print_k58 !== undefined
+          ? Boolean(partial.auto_print_k58)
+          : current.auto_print_k58,
+      bank_bin: partial.bank_bin !== undefined ? String(partial.bank_bin) : current.bank_bin,
+      bank_account_no:
+        partial.bank_account_no !== undefined
+          ? String(partial.bank_account_no)
+          : current.bank_account_no,
+      bank_account_name:
+        partial.bank_account_name !== undefined
+          ? String(partial.bank_account_name)
+          : current.bank_account_name,
+      search_provider,
+      serper_api_key:
+        partial.serper_api_key !== undefined
+          ? String(partial.serper_api_key)
+          : current.serper_api_key,
+      google_cse_api_key:
+        partial.google_cse_api_key !== undefined
+          ? String(partial.google_cse_api_key)
+          : current.google_cse_api_key,
+      google_cse_cx:
+        partial.google_cse_cx !== undefined
+          ? String(partial.google_cse_cx)
+          : current.google_cse_cx,
+      ai_provider,
+      ai_api_key:
+        partial.ai_api_key !== undefined ? String(partial.ai_api_key) : current.ai_api_key,
+      ai_model: partial.ai_model !== undefined ? String(partial.ai_model) : current.ai_model,
+      ai_base_url:
+        partial.ai_base_url !== undefined ? String(partial.ai_base_url) : current.ai_base_url,
+    };
+
+    saveSettingsRows(db, next);
     return next;
   });
 }
 
 export async function getStockLogs(): Promise<StockLog[]> {
   await ensureInitialized();
-  const rows = await readCsvFile(fileFor('stock_logs'));
+  const db = getDb();
+  const rows = db.prepare('SELECT * FROM stock_logs').all() as Record<string, unknown>[];
   return parseStockLogs(rows).sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export async function getCustomerDebtTransactions(customerId: string): Promise<DebtTransaction[]> {
   await ensureInitialized();
-  const rows = await readCsvFile(fileFor('debt_transactions'));
-  return parseDebtTransactions(rows)
-    .filter((t) => t.customer_id === customerId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT * FROM debt_transactions WHERE customer_id = ?')
+    .all(customerId) as Record<string, unknown>[];
+  return parseDebtTransactions(rows).sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export async function createProduct(input: UpsertProductInput): Promise<ProductWithDetails> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
-
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM products').get() as { cnt: number };
     const now = new Date().toISOString();
     const productId = newId('prod');
-    const sku = input.sku?.trim() || `SP${(products.length + 1).toString().padStart(3, '0')}`;
+    const sku = input.sku?.trim() || `SP${(countRow.cnt + 1).toString().padStart(3, '0')}`;
     const initStock = roundQty(input.current_stock ?? 0);
 
     const product: Product = {
@@ -585,6 +894,7 @@ export async function createProduct(input: UpsertProductInput): Promise<ProductW
       }));
 
     const newBatches: Batch[] = [];
+    const newLogs: StockLog[] = [];
     if (initStock > 0) {
       const batchCode = `LO-${getTodayVN().replace(/-/g, '')}-01`;
       const batch: Batch = {
@@ -598,9 +908,8 @@ export async function createProduct(input: UpsertProductInput): Promise<ProductW
         supplier: 'Khởi tạo ban đầu',
         received_at: now,
       };
-      batches.push(batch);
       newBatches.push(batch);
-      stockLogs.push({
+      newLogs.push({
         id: newId('log'),
         product_id: productId,
         product_name: product.name,
@@ -616,16 +925,11 @@ export async function createProduct(input: UpsertProductInput): Promise<ProductW
       });
     }
 
-    products.push(product);
-    units.push(...newUnits);
-    syncProductSummary(product, batches);
-
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, units as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-    ]);
+    syncProductSummary(product, newBatches);
+    insertProducts(db, [product]);
+    insertUnits(db, newUnits);
+    insertBatches(db, newBatches);
+    insertStockLogs(db, newLogs);
 
     return { ...product, units: newUnits, batches: newBatches };
   });
@@ -635,25 +939,30 @@ export async function bulkCreateProducts(
   inputs: UpsertProductInput[]
 ): Promise<BulkCreateProductsResult> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const existingProducts = parseProducts(
+      db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+    );
+    const existingUnits = parseUnits(
+      db.prepare('SELECT * FROM product_units').all() as Record<string, unknown>[]
+    );
 
     const existingBarcodeOwners = new Map<string, string>();
-    for (const p of products) {
+    for (const p of existingProducts) {
       if (p.barcode.trim()) existingBarcodeOwners.set(p.barcode.trim(), p.name);
     }
-    const productNames = new Map(products.map((p) => [p.id, p.name]));
-    for (const u of units) {
+    const productNames = new Map(existingProducts.map((p) => [p.id, p.name]));
+    for (const u of existingUnits) {
       if (u.barcode.trim()) {
         existingBarcodeOwners.set(u.barcode.trim(), productNames.get(u.product_id) || u.unit_name);
       }
     }
 
-    const usedSkus = new Set(products.map((p) => p.sku.trim().toUpperCase()).filter(Boolean));
-    let skuCounter = products.length + 1;
+    const usedSkus = new Set(
+      existingProducts.map((p) => p.sku.trim().toUpperCase()).filter(Boolean)
+    );
+    let skuCounter = existingProducts.length + 1;
     const allocateSku = () => {
       let candidate = `SP${skuCounter.toString().padStart(3, '0')}`;
       while (usedSkus.has(candidate.toUpperCase())) {
@@ -669,6 +978,11 @@ export async function bulkCreateProducts(
     const todayPrefix = getTodayVN().replace(/-/g, '');
     const created: ProductWithDetails[] = [];
     const errors: BulkCreateProductsResult['errors'] = [];
+
+    const toInsertProducts: Product[] = [];
+    const toInsertUnits: ProductUnit[] = [];
+    const toInsertBatches: Batch[] = [];
+    const toInsertLogs: StockLog[] = [];
 
     for (let index = 0; index < inputs.length; index++) {
       const input = inputs[index];
@@ -752,9 +1066,9 @@ export async function bulkCreateProducts(
           supplier: 'Khởi tạo ban đầu',
           received_at: now,
         };
-        batches.push(batch);
         newBatches.push(batch);
-        stockLogs.push({
+        toInsertBatches.push(batch);
+        toInsertLogs.push({
           id: newId('log'),
           product_id: productId,
           product_name: product.name,
@@ -770,9 +1084,9 @@ export async function bulkCreateProducts(
         });
       }
 
-      products.push(product);
-      units.push(...newUnits);
-      syncProductSummary(product, batches);
+      syncProductSummary(product, newBatches);
+      toInsertProducts.push(product);
+      toInsertUnits.push(...newUnits);
       if (barcode) existingBarcodeOwners.set(barcode, product.name);
       for (const u of newUnits) {
         if (u.barcode) existingBarcodeOwners.set(u.barcode, product.name);
@@ -781,12 +1095,10 @@ export async function bulkCreateProducts(
     }
 
     if (created.length > 0) {
-      await Promise.all([
-        writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-        writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, units as unknown as Record<string, unknown>[]),
-        writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-        writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-      ]);
+      insertProducts(db, toInsertProducts);
+      insertUnits(db, toInsertUnits);
+      insertBatches(db, toInsertBatches);
+      insertStockLogs(db, toInsertLogs);
     }
 
     return { created, errors };
@@ -798,15 +1110,21 @@ export async function updateProduct(
   input: UpsertProductInput
 ): Promise<ProductWithDetails> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-
-    const product = products.find((p) => p.id === productId);
-    if (!product) {
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(productId) as Record<string, unknown> | undefined;
+    if (!row) {
       throw new Error('Không tìm thấy sản phẩm.');
     }
+
+    const product = parseProducts([row])[0];
+    const prodBatches = parseBatches(
+      db
+        .prepare('SELECT * FROM batches WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
 
     product.sku = input.sku?.trim() || product.sku;
     product.barcode = input.barcode?.trim() || '';
@@ -820,7 +1138,6 @@ export async function updateProduct(
     product.allow_decimal = Boolean(input.allow_decimal);
     product.updated_at = new Date().toISOString();
 
-    const remainingUnits = units.filter((u) => u.product_id !== productId);
     const updatedUnits: ProductUnit[] = (input.units || [])
       .filter((u) => u.unit_name.trim() && u.conversion_rate > 0)
       .map((u) => ({
@@ -832,69 +1149,66 @@ export async function updateProduct(
         barcode: u.barcode?.trim() || '',
       }));
 
-    remainingUnits.push(...updatedUnits);
-    syncProductSummary(product, batches);
+    syncProductSummary(product, prodBatches);
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, remainingUnits as unknown as Record<string, unknown>[]),
-    ]);
+    db.prepare(`
+      UPDATE products
+      SET sku = ?, barcode = ?, name = ?, category = ?, base_unit = ?,
+          cost_price = ?, sell_price = ?, min_stock = ?, nearest_expiry_date = ?,
+          is_quick_access = ?, allow_decimal = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      product.sku,
+      product.barcode,
+      product.name,
+      product.category,
+      product.base_unit,
+      product.cost_price,
+      product.sell_price,
+      product.min_stock,
+      product.nearest_expiry_date,
+      product.is_quick_access ? 1 : 0,
+      product.allow_decimal ? 1 : 0,
+      product.updated_at,
+      productId
+    );
+
+    db.prepare('DELETE FROM product_units WHERE product_id = ?').run(productId);
+    insertUnits(db, updatedUnits);
 
     return {
       ...product,
       units: updatedUnits,
-      batches: sortBatchesFefo(batches.filter((b) => b.product_id === productId && b.remaining_qty > 0)),
+      batches: sortBatchesFefo(prodBatches.filter((b) => b.remaining_qty > 0)),
     };
   });
 }
 
 export async function deleteProduct(productId: string): Promise<void> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-
-    const nextProducts = products.filter((p) => p.id !== productId);
-    if (nextProducts.length === products.length) {
+  const db = getDb();
+  runInTransaction(db, () => {
+    const res = db.prepare('DELETE FROM products WHERE id = ?').run(productId);
+    if (res.changes === 0) {
       throw new Error('Không tìm thấy sản phẩm.');
     }
-    const nextUnits = units.filter((u) => u.product_id !== productId);
-    const nextBatches = batches.filter((b) => b.product_id !== productId);
-
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, nextProducts as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, nextUnits as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, nextBatches as unknown as Record<string, unknown>[]),
-    ]);
   });
 }
 
 export async function bulkDeleteProducts(productIds: string[]): Promise<{ deleted: number }> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const idSet = new Set(productIds.filter(Boolean));
-    if (idSet.size === 0) {
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const uniqueIds = Array.from(new Set(productIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
       throw new Error('Chưa chọn sản phẩm nào để xóa.');
     }
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-
-    const nextProducts = products.filter((p) => !idSet.has(p.id));
-    const deleted = products.length - nextProducts.length;
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const res = db.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).run(...uniqueIds);
+    const deleted = Number(res.changes);
     if (deleted === 0) {
       throw new Error('Không tìm thấy sản phẩm nào khớp để xóa.');
     }
-
-    const nextUnits = units.filter((u) => !idSet.has(u.product_id));
-    const nextBatches = batches.filter((b) => !idSet.has(b.product_id));
-
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, nextProducts as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('product_units'), HEADERS.product_units, nextUnits as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, nextBatches as unknown as Record<string, unknown>[]),
-    ]);
     return { deleted };
   });
 }
@@ -904,17 +1218,30 @@ export async function bulkUpdateProducts(
   patch: { category?: string; is_quick_access?: boolean }
 ): Promise<{ updated: number }> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const idSet = new Set(productIds.filter(Boolean));
-    if (idSet.size === 0) {
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const uniqueIds = Array.from(new Set(productIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
       throw new Error('Chưa chọn sản phẩm nào để cập nhật.');
     }
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const now = new Date().toISOString();
-    let updated = 0;
 
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const existingRows = db
+      .prepare(`SELECT * FROM products WHERE id IN (${placeholders})`)
+      .all(...uniqueIds) as Record<string, unknown>[];
+
+    if (existingRows.length === 0) {
+      throw new Error('Không tìm thấy sản phẩm nào khớp để cập nhật.');
+    }
+
+    const products = parseProducts(existingRows);
+    const now = new Date().toISOString();
+    const stmt = db.prepare(
+      'UPDATE products SET category = ?, is_quick_access = ?, updated_at = ? WHERE id = ?'
+    );
+
+    let updated = 0;
     for (const p of products) {
-      if (!idSet.has(p.id)) continue;
       if (typeof patch.category === 'string' && patch.category.trim()) {
         p.category = patch.category.trim();
       }
@@ -922,18 +1249,10 @@ export async function bulkUpdateProducts(
         p.is_quick_access = patch.is_quick_access;
       }
       p.updated_at = now;
+      stmt.run(p.category, p.is_quick_access ? 1 : 0, p.updated_at, p.id);
       updated++;
     }
 
-    if (updated === 0) {
-      throw new Error('Không tìm thấy sản phẩm nào khớp để cập nhật.');
-    }
-
-    await writeCsvAtomic(
-      fileFor('products'),
-      HEADERS.products,
-      products as unknown as Record<string, unknown>[]
-    );
     return { updated };
   });
 }
@@ -943,23 +1262,32 @@ export async function stockInProduct(
   input: StockInInput
 ): Promise<ProductWithDetails> {
   await ensureInitialized();
-  return withWriteLock(async () => {
+  const db = getDb();
+  return runInTransaction(db, () => {
     if (input.quantity <= 0) {
       throw new Error('Số lượng nhập phải lớn hơn 0.');
     }
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
 
-    const product = products.find((p) => p.id === productId);
-    if (!product) throw new Error('Không tìm thấy sản phẩm.');
+    const row = db
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(productId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('Không tìm thấy sản phẩm.');
+    const product = parseProducts([row])[0];
+
+    const prodUnits = parseUnits(
+      db
+        .prepare('SELECT * FROM product_units WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
+    const prodBatches = parseBatches(
+      db
+        .prepare('SELECT * FROM batches WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
 
     let conversionRate = 1;
     if (input.unit_name && input.unit_name !== product.base_unit) {
-      const matched = units.find(
-        (u) => u.product_id === productId && u.unit_name === input.unit_name
-      );
+      const matched = prodUnits.find((u) => u.unit_name === input.unit_name);
       if (matched) conversionRate = matched.conversion_rate;
     }
 
@@ -985,7 +1313,7 @@ export async function stockInProduct(
 
     const batchCode =
       input.batch_code?.trim() ||
-      `LO-${getTodayVN().replace(/-/g, '')}-${(batches.filter((b) => b.product_id === productId).length + 1)
+      `LO-${getTodayVN().replace(/-/g, '')}-${(prodBatches.length + 1)
         .toString()
         .padStart(2, '0')}`;
 
@@ -1000,10 +1328,10 @@ export async function stockInProduct(
       supplier: input.supplier?.trim() || '',
       received_at: now,
     };
-    batches.push(newBatch);
-    syncProductSummary(product, batches);
+    prodBatches.push(newBatch);
+    syncProductSummary(product, prodBatches);
 
-    stockLogs.push({
+    const log: StockLog = {
       id: newId('log'),
       product_id: productId,
       product_name: product.name,
@@ -1016,18 +1344,26 @@ export async function stockInProduct(
       reason: input.note?.trim() || 'Nhập hàng từ nhà cung cấp',
       ref_id: newBatch.id,
       created_at: now,
-    });
+    };
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-    ]);
+    db.prepare(`
+      UPDATE products
+      SET cost_price = ?, current_stock = ?, nearest_expiry_date = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      product.cost_price,
+      product.current_stock,
+      product.nearest_expiry_date,
+      product.updated_at,
+      productId
+    );
+    insertBatches(db, [newBatch]);
+    insertStockLogs(db, [log]);
 
     return {
       ...product,
-      units: units.filter((u) => u.product_id === productId),
-      batches: sortBatchesFefo(batches.filter((b) => b.product_id === productId && b.remaining_qty > 0)),
+      units: prodUnits,
+      batches: sortBatchesFefo(prodBatches.filter((b) => b.remaining_qty > 0)),
     };
   });
 }
@@ -1037,22 +1373,32 @@ export async function adjustProductStock(
   input: StockAdjustmentInput
 ): Promise<ProductWithDetails> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(productId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('Không tìm thấy sản phẩm.');
+    const product = parseProducts([row])[0];
 
-    const product = products.find((p) => p.id === productId);
-    if (!product) throw new Error('Không tìm thấy sản phẩm.');
+    const prodUnits = parseUnits(
+      db
+        .prepare('SELECT * FROM product_units WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
+    const prodBatches = parseBatches(
+      db
+        .prepare('SELECT * FROM batches WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
 
     const targetStock = roundQty(input.new_stock);
     const delta = roundQty(targetStock - product.current_stock);
     if (delta === 0) {
       return {
         ...product,
-        units: units.filter((u) => u.product_id === productId),
-        batches: sortBatchesFefo(batches.filter((b) => b.product_id === productId && b.remaining_qty > 0)),
+        units: prodUnits,
+        batches: sortBatchesFefo(prodBatches.filter((b) => b.remaining_qty > 0)),
       };
     }
 
@@ -1060,20 +1406,20 @@ export async function adjustProductStock(
 
     if (delta < 0) {
       let toDeduct = Math.abs(delta);
-      const prodBatches = sortBatchesFefo(
-        batches.filter((b) => b.product_id === productId && b.remaining_qty > 0)
-      );
-      for (const b of prodBatches) {
+      const activeBatches = sortBatchesFefo(prodBatches.filter((b) => b.remaining_qty > 0));
+      const updateBatchStmt = db.prepare('UPDATE batches SET remaining_qty = ? WHERE id = ?');
+      for (const b of activeBatches) {
         if (toDeduct <= 0) break;
         const take = roundQty(Math.min(b.remaining_qty, toDeduct));
         b.remaining_qty = roundQty(b.remaining_qty - take);
         toDeduct = roundQty(toDeduct - take);
+        updateBatchStmt.run(b.remaining_qty, b.id);
       }
     } else {
       const deficit = product.current_stock < 0 ? Math.abs(product.current_stock) : 0;
       const addToBatch = roundQty(Math.max(0, delta - deficit));
       if (addToBatch > 0) {
-        batches.push({
+        const newBatch: Batch = {
           id: newId('batch'),
           product_id: productId,
           batch_code: `KK-${getTodayVN().replace(/-/g, '')}`,
@@ -1083,39 +1429,41 @@ export async function adjustProductStock(
           cost_price: product.cost_price,
           supplier: 'Kiểm kho',
           received_at: now,
-        });
+        };
+        prodBatches.push(newBatch);
+        insertBatches(db, [newBatch]);
       }
     }
 
     product.current_stock = targetStock;
     product.updated_at = now;
-    syncProductSummary(product, batches);
+    syncProductSummary(product, prodBatches);
 
-    stockLogs.push({
-      id: newId('log'),
-      product_id: productId,
-      product_name: product.name,
-      type: 'adjustment',
-      qty_delta: delta,
-      unit_cost: product.cost_price,
-      batch_code: '',
-      expiry_date: input.expiry_date || '',
-      supplier: '',
-      reason: input.reason?.trim() || 'Kiểm kho điều chỉnh',
-      ref_id: '',
-      created_at: now,
-    });
+    db.prepare(
+      'UPDATE products SET current_stock = ?, nearest_expiry_date = ?, updated_at = ? WHERE id = ?'
+    ).run(product.current_stock, product.nearest_expiry_date, product.updated_at, productId);
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
+    insertStockLogs(db, [
+      {
+        id: newId('log'),
+        product_id: productId,
+        product_name: product.name,
+        type: 'adjustment',
+        qty_delta: delta,
+        unit_cost: product.cost_price,
+        batch_code: '',
+        expiry_date: input.expiry_date || '',
+        supplier: '',
+        reason: input.reason?.trim() || 'Kiểm kho điều chỉnh',
+        ref_id: '',
+        created_at: now,
+      },
     ]);
 
     return {
       ...product,
-      units: units.filter((u) => u.product_id === productId),
-      batches: sortBatchesFefo(batches.filter((b) => b.product_id === productId && b.remaining_qty > 0)),
+      units: prodUnits,
+      batches: sortBatchesFefo(prodBatches.filter((b) => b.remaining_qty > 0)),
     };
   });
 }
@@ -1127,9 +1475,9 @@ export async function createCustomer(input: {
   note?: string;
 }): Promise<Customer> {
   await ensureInitialized();
-  return withWriteLock(async () => {
+  const db = getDb();
+  return runInTransaction(db, () => {
     if (!input.name.trim()) throw new Error('Vui lòng nhập tên khách hàng.');
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
     const now = new Date().toISOString();
     const customer: Customer = {
       id: newId('cust'),
@@ -1141,12 +1489,7 @@ export async function createCustomer(input: {
       created_at: now,
       updated_at: now,
     };
-    customers.push(customer);
-    await writeCsvAtomic(
-      fileFor('customers'),
-      HEADERS.customers,
-      customers as unknown as Record<string, unknown>[]
-    );
+    insertCustomers(db, [customer]);
     return customer;
   });
 }
@@ -1156,19 +1499,29 @@ export async function updateCustomer(
   input: { name: string; phone?: string; address?: string; note?: string }
 ): Promise<Customer> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
-    const customer = customers.find((c) => c.id === customerId);
-    if (!customer) throw new Error('Không tìm thấy khách hàng.');
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM customers WHERE id = ?')
+      .get(customerId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('Không tìm thấy khách hàng.');
+
+    const customer = parseCustomers([row])[0];
     customer.name = input.name.trim() || customer.name;
     customer.phone = input.phone?.trim() || '';
     customer.address = input.address?.trim() || '';
     customer.note = input.note?.trim() || '';
     customer.updated_at = new Date().toISOString();
-    await writeCsvAtomic(
-      fileFor('customers'),
-      HEADERS.customers,
-      customers as unknown as Record<string, unknown>[]
+
+    db.prepare(
+      'UPDATE customers SET name = ?, phone = ?, address = ?, note = ?, updated_at = ? WHERE id = ?'
+    ).run(
+      customer.name,
+      customer.phone,
+      customer.address,
+      customer.note,
+      customer.updated_at,
+      customerId
     );
     return customer;
   });
@@ -1176,28 +1529,13 @@ export async function updateCustomer(
 
 export async function deleteCustomer(customerId: string): Promise<void> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
-    const txns = parseDebtTransactions(await readCsvFile(fileFor('debt_transactions')));
-
-    const nextCustomers = customers.filter((c) => c.id !== customerId);
-    if (nextCustomers.length === customers.length) {
+  const db = getDb();
+  runInTransaction(db, () => {
+    const res = db.prepare('DELETE FROM customers WHERE id = ?').run(customerId);
+    if (res.changes === 0) {
       throw new Error('Không tìm thấy khách hàng.');
     }
-    const nextTxns = txns.filter((t) => t.customer_id !== customerId);
-
-    await Promise.all([
-      writeCsvAtomic(
-        fileFor('customers'),
-        HEADERS.customers,
-        nextCustomers as unknown as Record<string, unknown>[]
-      ),
-      writeCsvAtomic(
-        fileFor('debt_transactions'),
-        HEADERS.debt_transactions,
-        nextTxns as unknown as Record<string, unknown>[]
-      ),
-    ]);
+    db.prepare('DELETE FROM debt_transactions WHERE customer_id = ?').run(customerId);
   });
 }
 
@@ -1206,15 +1544,17 @@ export async function recordDebtPayment(
   input: DebtPaymentInput
 ): Promise<{ customer: Customer; transaction: DebtTransaction }> {
   await ensureInitialized();
-  return withWriteLock(async () => {
+  const db = getDb();
+  return runInTransaction(db, () => {
     const amount = roundVND(input.amount);
     if (amount <= 0) throw new Error('Số tiền thu nợ phải lớn hơn 0.');
 
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
-    const txns = parseDebtTransactions(await readCsvFile(fileFor('debt_transactions')));
+    const row = db
+      .prepare('SELECT * FROM customers WHERE id = ?')
+      .get(customerId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('Không tìm thấy khách hàng.');
 
-    const customer = customers.find((c) => c.id === customerId);
-    if (!customer) throw new Error('Không tìm thấy khách hàng.');
+    const customer = parseCustomers([row])[0];
     if (customer.total_debt <= 0) throw new Error('Khách hàng này hiện không có dư nợ.');
 
     const applied = Math.min(amount, customer.total_debt);
@@ -1234,12 +1574,13 @@ export async function recordDebtPayment(
       note: input.note?.trim() || 'Thu nợ khách hàng',
       created_at: now,
     };
-    txns.push(txn);
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('customers'), HEADERS.customers, customers as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, txns as unknown as Record<string, unknown>[]),
-    ]);
+    db.prepare('UPDATE customers SET total_debt = ?, updated_at = ? WHERE id = ?').run(
+      customer.total_debt,
+      customer.updated_at,
+      customer.id
+    );
+    insertDebtTransactions(db, [txn]);
 
     return { customer, transaction: txn };
   });
@@ -1247,37 +1588,47 @@ export async function recordDebtPayment(
 
 export async function createOrder(input: CreateOrderInput): Promise<Order> {
   await ensureInitialized();
-  return withWriteLock(async () => {
+  const db = getDb();
+  return runInTransaction(db, () => {
     if (!input.items || input.items.length === 0) {
       throw new Error('Giỏ hàng đang trống.');
     }
 
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const units = parseUnits(await readCsvFile(fileFor('product_units')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
-    const debtTxns = parseDebtTransactions(await readCsvFile(fileFor('debt_transactions')));
-    const orders = parseOrders(await readCsvFile(fileFor('orders')));
-    const orderItems = parseOrderItems(await readCsvFile(fileFor('order_items')));
+    const products = parseProducts(
+      db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+    );
+    const units = parseUnits(
+      db.prepare('SELECT * FROM product_units').all() as Record<string, unknown>[]
+    );
+    const batches = parseBatches(
+      db.prepare('SELECT * FROM batches').all() as Record<string, unknown>[]
+    );
+    const orderDates = db.prepare('SELECT created_at FROM orders').all() as Array<{
+      created_at: string;
+    }>;
 
     const now = new Date().toISOString();
-    const todayCompact = getTodayVN().replace(/-/g, '').slice(2);
-    const todayOrdersCount = orders.filter(
-      (o) => getIsoDateVN(o.created_at) === getTodayVN()
-    ).length;
+    const todayVN = getTodayVN();
+    const todayCompact = todayVN.replace(/-/g, '').slice(2);
+    const todayOrdersCount = orderDates.filter((o) => getIsoDateVN(o.created_at) === todayVN).length;
     const orderCode = `HD${todayCompact}-${(todayOrdersCount + 1).toString().padStart(3, '0')}`;
     const orderId = newId('ord');
 
     let customer: Customer | undefined;
     if (input.customer_id) {
-      customer = customers.find((c) => c.id === input.customer_id);
-      if (!customer) throw new Error('Không tìm thấy khách hàng.');
+      const custRow = db
+        .prepare('SELECT * FROM customers WHERE id = ?')
+        .get(input.customer_id) as Record<string, unknown> | undefined;
+      if (!custRow) throw new Error('Không tìm thấy khách hàng.');
+      customer = parseCustomers([custRow])[0];
     }
 
     let subtotal = 0;
     let totalCost = 0;
     const createdItems: OrderItem[] = [];
+    const newLogs: StockLog[] = [];
+    const touchedProducts = new Set<Product>();
+    const touchedBatches = new Set<Batch>();
 
     for (const itemIn of input.items) {
       const product = products.find((p) => p.id === itemIn.product_id);
@@ -1304,7 +1655,6 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       const baseQuantity = roundQty(qty * conversionRate);
       const lineTotal = roundVND(qty * unitPrice);
 
-      // FEFO batch deduction (allows negative stock if batches run out)
       let remainingToDeduct = baseQuantity;
       const allocations: BatchAllocation[] = [];
       let itemTotalCost = 0;
@@ -1318,6 +1668,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         const take = roundQty(Math.min(batch.remaining_qty, remainingToDeduct));
         batch.remaining_qty = roundQty(batch.remaining_qty - take);
         remainingToDeduct = roundQty(remainingToDeduct - take);
+        touchedBatches.add(batch);
         allocations.push({
           batch_id: batch.id,
           batch_code: batch.batch_code,
@@ -1334,6 +1685,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       product.current_stock = roundQty(product.current_stock - baseQuantity);
       product.updated_at = now;
       syncProductSummary(product, batches);
+      touchedProducts.add(product);
 
       const roundedItemCost = roundVND(itemTotalCost);
       const unitCost = baseQuantity > 0 ? roundVND(roundedItemCost / qty) : 0;
@@ -1359,7 +1711,7 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         batch_allocations: allocations,
       });
 
-      stockLogs.push({
+      newLogs.push({
         id: newId('log'),
         product_id: product.id,
         product_name: product.name,
@@ -1409,10 +1761,11 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       throw new Error('Vui lòng chọn khách hàng để ghi nợ.');
     }
 
+    const newDebtTxns: DebtTransaction[] = [];
     if (debtAmount > 0 && customer) {
       customer.total_debt = roundVND(customer.total_debt + debtAmount);
       customer.updated_at = now;
-      debtTxns.push({
+      newDebtTxns.push({
         id: newId('debt'),
         customer_id: customer.id,
         customer_name: customer.name,
@@ -1451,18 +1804,30 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       note: input.note?.trim() || '',
     };
 
-    orders.push(order);
-    orderItems.push(...createdItems);
+    const updateProductStmt = db.prepare(
+      'UPDATE products SET current_stock = ?, nearest_expiry_date = ?, updated_at = ? WHERE id = ?'
+    );
+    for (const p of touchedProducts) {
+      updateProductStmt.run(p.current_stock, p.nearest_expiry_date, p.updated_at, p.id);
+    }
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('customers'), HEADERS.customers, customers as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, debtTxns as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('orders'), HEADERS.orders, orders as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('order_items'), HEADERS.order_items, serializeOrderItems(orderItems)),
-    ]);
+    const updateBatchStmt = db.prepare('UPDATE batches SET remaining_qty = ? WHERE id = ?');
+    for (const b of touchedBatches) {
+      updateBatchStmt.run(b.remaining_qty, b.id);
+    }
+
+    if (debtAmount > 0 && customer) {
+      db.prepare('UPDATE customers SET total_debt = ?, updated_at = ? WHERE id = ?').run(
+        customer.total_debt,
+        customer.updated_at,
+        customer.id
+      );
+      insertDebtTransactions(db, newDebtTxns);
+    }
+
+    insertOrders(db, [order]);
+    insertOrderItems(db, createdItems);
+    insertStockLogs(db, newLogs);
 
     return { ...order, items: createdItems };
   });
@@ -1470,25 +1835,35 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
 
 export async function voidOrder(orderId: string, reason: string): Promise<Order> {
   await ensureInitialized();
-  return withWriteLock(async () => {
-    const orders = parseOrders(await readCsvFile(fileFor('orders')));
-    const orderItems = parseOrderItems(await readCsvFile(fileFor('order_items')));
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
-    const customers = parseCustomers(await readCsvFile(fileFor('customers')));
-    const debtTxns = parseDebtTransactions(await readCsvFile(fileFor('debt_transactions')));
-
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) throw new Error('Không tìm thấy đơn hàng.');
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const orderRow = db
+      .prepare('SELECT * FROM orders WHERE id = ?')
+      .get(orderId) as Record<string, unknown> | undefined;
+    if (!orderRow) throw new Error('Không tìm thấy đơn hàng.');
+    const order = parseOrders([orderRow])[0];
     if (order.status === 'voided') throw new Error('Đơn hàng này đã được hủy trước đó.');
+
+    const items = parseOrderItems(
+      db
+        .prepare('SELECT * FROM order_items WHERE order_id = ?')
+        .all(order.id) as Record<string, unknown>[]
+    );
+    const products = parseProducts(
+      db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+    );
+    const batches = parseBatches(
+      db.prepare('SELECT * FROM batches').all() as Record<string, unknown>[]
+    );
 
     const now = new Date().toISOString();
     order.status = 'voided';
     order.voided_at = now;
     order.void_reason = reason?.trim() || 'Hủy đơn hàng';
 
-    const items = orderItems.filter((i) => i.order_id === order.id);
+    const touchedProducts = new Set<Product>();
+    const touchedBatches = new Set<Batch>();
+    const newLogs: StockLog[] = [];
 
     for (const item of items) {
       const product = products.find((p) => p.id === item.product_id);
@@ -1498,14 +1873,16 @@ export async function voidOrder(orderId: string, reason: string): Promise<Order>
         const batch = batches.find((b) => b.id === alloc.batch_id);
         if (batch) {
           batch.remaining_qty = roundQty(batch.remaining_qty + alloc.qty);
+          touchedBatches.add(batch);
         }
       }
 
       product.current_stock = roundQty(product.current_stock + item.base_quantity);
       product.updated_at = now;
       syncProductSummary(product, batches);
+      touchedProducts.add(product);
 
-      stockLogs.push({
+      newLogs.push({
         id: newId('log'),
         product_id: product.id,
         product_name: product.name,
@@ -1521,35 +1898,57 @@ export async function voidOrder(orderId: string, reason: string): Promise<Order>
       });
     }
 
+    db.prepare('UPDATE orders SET status = ?, voided_at = ?, void_reason = ? WHERE id = ?').run(
+      order.status,
+      order.voided_at,
+      order.void_reason,
+      order.id
+    );
+
+    const updateProductStmt = db.prepare(
+      'UPDATE products SET current_stock = ?, nearest_expiry_date = ?, updated_at = ? WHERE id = ?'
+    );
+    for (const p of touchedProducts) {
+      updateProductStmt.run(p.current_stock, p.nearest_expiry_date, p.updated_at, p.id);
+    }
+
+    const updateBatchStmt = db.prepare('UPDATE batches SET remaining_qty = ? WHERE id = ?');
+    for (const b of touchedBatches) {
+      updateBatchStmt.run(b.remaining_qty, b.id);
+    }
+
+    insertStockLogs(db, newLogs);
+
     if (order.debt_amount > 0 && order.customer_id) {
-      const customer = customers.find((c) => c.id === order.customer_id);
-      if (customer) {
+      const custRow = db
+        .prepare('SELECT * FROM customers WHERE id = ?')
+        .get(order.customer_id) as Record<string, unknown> | undefined;
+      if (custRow) {
+        const customer = parseCustomers([custRow])[0];
         const reversed = Math.min(customer.total_debt, order.debt_amount);
         customer.total_debt = roundVND(customer.total_debt - reversed);
         customer.updated_at = now;
-        debtTxns.push({
-          id: newId('debt'),
-          customer_id: customer.id,
-          customer_name: customer.name,
-          type: 'void_reversal',
-          amount: reversed,
-          balance_after: customer.total_debt,
-          order_id: order.id,
-          payment_method: order.payment_method,
-          note: `Hoàn nợ hủy đơn ${order.order_code}`,
-          created_at: now,
-        });
+        db.prepare('UPDATE customers SET total_debt = ?, updated_at = ? WHERE id = ?').run(
+          customer.total_debt,
+          customer.updated_at,
+          customer.id
+        );
+        insertDebtTransactions(db, [
+          {
+            id: newId('debt'),
+            customer_id: customer.id,
+            customer_name: customer.name,
+            type: 'void_reversal',
+            amount: reversed,
+            balance_after: customer.total_debt,
+            order_id: order.id,
+            payment_method: order.payment_method,
+            note: `Hoàn nợ hủy đơn ${order.order_code}`,
+            created_at: now,
+          },
+        ]);
       }
     }
-
-    await Promise.all([
-      writeCsvAtomic(fileFor('orders'), HEADERS.orders, orders as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('customers'), HEADERS.customers, customers as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('debt_transactions'), HEADERS.debt_transactions, debtTxns as unknown as Record<string, unknown>[]),
-    ]);
 
     return { ...order, items };
   });
@@ -1557,12 +1956,19 @@ export async function voidOrder(orderId: string, reason: string): Promise<Order>
 
 export async function getDashboardSummary(days: number = 7): Promise<DashboardSummary> {
   await ensureInitialized();
-  const [products, customers, orders, orderItems] = await Promise.all([
-    readCsvFile(fileFor('products')).then(parseProducts),
-    readCsvFile(fileFor('customers')).then(parseCustomers),
-    readCsvFile(fileFor('orders')).then(parseOrders),
-    readCsvFile(fileFor('order_items')).then(parseOrderItems),
-  ]);
+  const db = getDb();
+  const products = parseProducts(
+    db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+  );
+  const customers = parseCustomers(
+    db.prepare('SELECT * FROM customers').all() as Record<string, unknown>[]
+  );
+  const orders = parseOrders(
+    db.prepare('SELECT * FROM orders').all() as Record<string, unknown>[]
+  );
+  const orderItems = parseOrderItems(
+    db.prepare('SELECT * FROM order_items').all() as Record<string, unknown>[]
+  );
 
   const today = getTodayVN();
   const completedOrders = orders.filter((o) => o.status === 'completed');
@@ -1579,17 +1985,13 @@ export async function getDashboardSummary(days: number = 7): Promise<DashboardSu
     return d !== null && d <= 30;
   }).length;
 
-  const low_stock_count = products.filter(
-    (p) => p.current_stock <= p.min_stock
-  ).length;
+  const low_stock_count = products.filter((p) => p.current_stock <= p.min_stock).length;
 
   const chartDays = days === 30 ? 30 : 7;
   const chart: DashboardSummary['chart'] = [];
   for (let i = chartDays - 1; i >= 0; i--) {
     const dateStr = addDaysToDateStr(today, -i);
-    const dayOrders = completedOrders.filter(
-      (o) => getIsoDateVN(o.created_at) === dateStr
-    );
+    const dayOrders = completedOrders.filter((o) => getIsoDateVN(o.created_at) === dateStr);
     chart.push({
       date: dateStr,
       label: formatDateVN(dateStr).slice(0, 5),
@@ -1694,15 +2096,19 @@ export async function importProductsCsv(
   mode: 'upsert' | 'skip_existing' = 'upsert'
 ): Promise<CsvImportResult> {
   await ensureInitialized();
-  return withWriteLock(async () => {
+  const db = getDb();
+  return runInTransaction(db, () => {
     const parsedRows = parseCsv(csvContent);
     if (parsedRows.length === 0) {
       throw new Error('File CSV không có dữ liệu sản phẩm.');
     }
 
-    const products = parseProducts(await readCsvFile(fileFor('products')));
-    const batches = parseBatches(await readCsvFile(fileFor('batches')));
-    const stockLogs = parseStockLogs(await readCsvFile(fileFor('stock_logs')));
+    const products = parseProducts(
+      db.prepare('SELECT * FROM products').all() as Record<string, unknown>[]
+    );
+    const batches = parseBatches(
+      db.prepare('SELECT * FROM batches').all() as Record<string, unknown>[]
+    );
 
     let created = 0;
     let updated = 0;
@@ -1710,6 +2116,11 @@ export async function importProductsCsv(
     const errors: Array<{ row: number; reason: string }> = [];
     const now = new Date().toISOString();
     const todayCompact = getTodayVN().replace(/-/g, '');
+
+    const updatedProducts: Product[] = [];
+    const newProducts: Product[] = [];
+    const newBatches: Batch[] = [];
+    const newLogs: StockLog[] = [];
 
     parsedRows.forEach((rawRow, idx) => {
       const rowNum = idx + 2;
@@ -1725,11 +2136,21 @@ export async function importProductsCsv(
       const baseUnit = pickCol(rawRow, ['base_unit', 'don vi', 'don vi co ban', 'dvt']) || 'Cái';
       const costPrice = parseVndImport(pickCol(rawRow, ['cost_price', 'gia von', 'gia nhap']));
       const sellPrice = parseVndImport(pickCol(rawRow, ['sell_price', 'gia ban', 'gia le']));
-      const currentStock = parseQtyImport(pickCol(rawRow, ['current_stock', 'ton kho', 'so luong']), 0);
-      const minStock = parseQtyImport(pickCol(rawRow, ['min_stock', 'ton toi thieu', 'canh bao ton']), 5);
-      const expiryDate = parseDateImport(pickCol(rawRow, ['nearest_expiry_date', 'han su dung', 'hsd']));
+      const currentStock = parseQtyImport(
+        pickCol(rawRow, ['current_stock', 'ton kho', 'so luong']),
+        0
+      );
+      const minStock = parseQtyImport(
+        pickCol(rawRow, ['min_stock', 'ton toi thieu', 'canh bao ton']),
+        5
+      );
+      const expiryDate = parseDateImport(
+        pickCol(rawRow, ['nearest_expiry_date', 'han su dung', 'hsd'])
+      );
       const isQuickAccess = parseBoolImport(pickCol(rawRow, ['is_quick_access', 'ban nhanh']));
-      const allowDecimal = parseBoolImport(pickCol(rawRow, ['allow_decimal', 'ban so le', 'cho phep le']));
+      const allowDecimal = parseBoolImport(
+        pickCol(rawRow, ['allow_decimal', 'ban so le', 'cho phep le'])
+      );
 
       const existing = products.find(
         (p) =>
@@ -1755,6 +2176,7 @@ export async function importProductsCsv(
           existing.nearest_expiry_date = expiryDate;
         }
         existing.updated_at = now;
+        updatedProducts.push(existing);
         updated++;
         return;
       }
@@ -1793,7 +2215,8 @@ export async function importProductsCsv(
           received_at: now,
         };
         batches.push(batch);
-        stockLogs.push({
+        newBatches.push(batch);
+        newLogs.push({
           id: newId('log'),
           product_id: productId,
           product_name: product.name,
@@ -1811,20 +2234,47 @@ export async function importProductsCsv(
       }
 
       products.push(product);
+      newProducts.push(product);
       created++;
     });
 
-    await Promise.all([
-      writeCsvAtomic(fileFor('products'), HEADERS.products, products as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('batches'), HEADERS.batches, batches as unknown as Record<string, unknown>[]),
-      writeCsvAtomic(fileFor('stock_logs'), HEADERS.stock_logs, stockLogs as unknown as Record<string, unknown>[]),
-    ]);
+    if (updatedProducts.length > 0) {
+      const updateStmt = db.prepare(`
+        UPDATE products
+        SET name = ?, barcode = ?, category = ?, base_unit = ?, cost_price = ?,
+            sell_price = ?, min_stock = ?, is_quick_access = ?, allow_decimal = ?,
+            nearest_expiry_date = ?, updated_at = ?
+        WHERE id = ?
+      `);
+      for (const p of updatedProducts) {
+        updateStmt.run(
+          p.name,
+          p.barcode,
+          p.category,
+          p.base_unit,
+          p.cost_price,
+          p.sell_price,
+          p.min_stock,
+          p.is_quick_access ? 1 : 0,
+          p.allow_decimal ? 1 : 0,
+          p.nearest_expiry_date,
+          p.updated_at,
+          p.id
+        );
+      }
+    }
+
+    insertProducts(db, newProducts);
+    insertBatches(db, newBatches);
+    insertStockLogs(db, newLogs);
 
     return { created, updated, skipped, errors };
   });
 }
 
-export async function exportCsvResource(resource: string): Promise<{ filename: string; content: string }> {
+export async function exportCsvResource(
+  resource: string
+): Promise<{ filename: string; content: string }> {
   await ensureInitialized();
   if (resource === 'products_template') {
     const headers = [
@@ -1896,8 +2346,15 @@ export async function exportCsvResource(resource: string): Promise<{ filename: s
   if (!allowed.includes(resource as keyof typeof HEADERS)) {
     throw new Error('Không hỗ trợ xuất loại dữ liệu này.');
   }
+
   const key = resource as keyof typeof HEADERS;
-  const rows = await readCsvFile(fileFor(key));
+  const db = getDb();
+  const rawRows = db.prepare(`SELECT * FROM ${key}`).all() as Record<string, unknown>[];
+  const rows =
+    key === 'products'
+      ? (parseProducts(rawRows) as unknown as Record<string, unknown>[])
+      : rawRows;
+
   return {
     filename: `${key}_${getTodayVN()}.csv`,
     content: stringifyCsv(HEADERS[key], rows),

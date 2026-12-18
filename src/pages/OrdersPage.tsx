@@ -8,9 +8,10 @@ interface OrdersPageProps {
   orders: Order[];
   onReprint: (order: Order) => void;
   onVoidOrder: (orderId: string, reason: string) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
-export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) {
+export function OrdersPage({ orders, onReprint, onVoidOrder, onToast }: OrdersPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'voided'>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string>(orders[0]?.id || '');
@@ -72,13 +73,18 @@ export function OrdersPage({ orders, onReprint, onVoidOrder }: OrdersPageProps) 
           </button>
         </div>
 
-        <a
-          href={api.exportUrl('orders')}
+        <button
+          type="button"
+          onClick={() => {
+            void api.downloadExport('orders').catch((err) => {
+              onToast?.(err instanceof Error ? err.message : 'Không thể xuất đơn hàng CSV.');
+            });
+          }}
           className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
         >
           <Download className="h-4 w-4" />
           Xuất Đơn hàng CSV
-        </a>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

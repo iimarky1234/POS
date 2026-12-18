@@ -21,11 +21,13 @@ import type { DashboardSummary } from '../../shared/types.ts';
 import { api } from '../api.ts';
 
 interface DashboardPageProps {
+  syncTick?: number;
   onJumpInventory: (filter: 'expiring' | 'low') => void;
   onJumpDebt: () => void;
+  onToast?: (msg: string) => void;
 }
 
-export function DashboardPage({ onJumpInventory, onJumpDebt }: DashboardPageProps) {
+export function DashboardPage({ syncTick = 0, onJumpInventory, onJumpDebt, onToast }: DashboardPageProps) {
   const [days, setDays] = useState<7 | 30>(7);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -35,8 +37,19 @@ export function DashboardPage({ onJumpInventory, onJumpDebt }: DashboardPageProp
     api
       .getDashboard(days)
       .then(setSummary)
+      .catch((err) => {
+        onToast?.(err instanceof Error ? err.message : 'Không thể tải báo cáo.');
+      })
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, syncTick, onToast]);
+
+  const handleExport = async (resource: string) => {
+    try {
+      await api.downloadExport(resource);
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
+    }
+  };
 
   if (loading && !summary) {
     return (
@@ -211,34 +224,38 @@ export function DashboardPage({ onJumpInventory, onJumpDebt }: DashboardPageProp
           Xuất dữ liệu ra file CSV (Mở trực tiếp bằng Microsoft Excel)
         </h3>
         <div className="flex flex-wrap gap-2.5">
-          <a
-            href={api.exportUrl('sales_report')}
+          <button
+            type="button"
+            onClick={() => void handleExport('sales_report')}
             className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700 transition"
           >
             <Download className="h-4 w-4" />
             Báo cáo doanh thu 30 ngày
-          </a>
-          <a
-            href={api.exportUrl('products')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport('products')}
             className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100"
           >
             <Download className="h-4 w-4" />
             Danh sách Kho hàng
-          </a>
-          <a
-            href={api.exportUrl('orders')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport('orders')}
             className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100"
           >
             <Download className="h-4 w-4" />
             Lịch sử Đơn hàng
-          </a>
-          <a
-            href={api.exportUrl('customers')}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport('customers')}
             className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-100"
           >
             <Download className="h-4 w-4" />
             Sổ nợ Khách hàng
-          </a>
+          </button>
         </div>
       </div>
     </div>

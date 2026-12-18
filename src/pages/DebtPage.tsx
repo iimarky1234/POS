@@ -23,6 +23,7 @@ interface DebtPageProps {
   }) => Promise<Customer>;
   onPayDebt: (customerId: string, input: DebtPaymentInput) => Promise<void>;
   onDeleteCustomer: (customerId: string) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
 export function DebtPage({
@@ -30,6 +31,7 @@ export function DebtPage({
   onCreateCustomer,
   onPayDebt,
   onDeleteCustomer,
+  onToast,
 }: DebtPageProps) {
   const [search, setSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
@@ -94,13 +96,18 @@ export function DebtPage({
           </div>
         </div>
         <div className="pos-card flex flex-wrap items-center justify-end gap-2 rounded-2xl p-5">
-          <a
-            href={api.exportUrl('customers')}
+          <button
+            type="button"
+            onClick={() => {
+              void api.downloadExport('customers').catch((err) => {
+                onToast?.(err instanceof Error ? err.message : 'Không thể xuất sổ nợ CSV.');
+              });
+            }}
             className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
           >
             <Download className="h-4 w-4" />
             Xuất Sổ nợ CSV
-          </a>
+          </button>
           <button
             onClick={() => setShowAddCustomer(true)}
             className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-xs hover:bg-blue-700 transition"

@@ -8,25 +8,126 @@ import type {
   DashboardSummary,
   DebtPaymentInput,
   DebtTransaction,
+  HealthResponse,
   Order,
   ProductWithDetails,
+  ServerSyncEvent,
   StockAdjustmentInput,
   StockInInput,
   StockLog,
   StoreSettings,
   UpsertProductInput,
 } from '../shared/types.ts';
+import {
+  clearActiveToken,
+  getActiveServerUrl,
+  getClientId,
+  getTokenForServer,
+  normalizeServerUrl,
+} from './lib/connection.ts';
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+export function buildApiUrl(path: string, baseUrl?: string): string {
+  const base = normalizeServerUrl(baseUrl ?? getActiveServerUrl());
+  return base ? `${base}${path}` : path;
+}
+
+function getAuthHeaders(extra?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Client-Id': getClientId(),
+  };
+  const token = getTokenForServer(getActiveServerUrl());
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (extra) {
+    const normalized = new Headers(extra);
+    normalized.forEach((value, key) => {
+      headers[key] = value;
+    });
+  }
+  return headers;
+}
+
+function triggerUnauthorized(): void {
+  clearActiveToken();
+  unauthorizedHandler?.();
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = getAuthHeaders(options?.headers);
+  if (!headers['Content-Type'] && !headers['content-type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(buildApiUrl(path), {
     ...options,
+    headers,
   });
+
+  if (res.status === 401) {
+    const data = await res.json().catch(() => ({}));
+    triggerUnauthorized();
+    throw new Error(data?.error || 'Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng.');
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error || `Lỗi kết nối (${res.status})`);
   }
   return data as T;
+}
+
+function extractFilenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''));
+    } catch {
+      // Fall through to plain filename match
+    }
+  }
+  const plainMatch = header.match(/filename\s*=\s*"?([^";]+)"?/i);
+  if (plainMatch?.[1]) {
+    return plainMatch[1].trim();
+  }
+  return fallback;
+}
+
+const SSE_BACKOFF_MS = [1000, 2000, 5000, 10000] as const;
+
+export interface SubscribeEventsHandlers {
+  onEvent: (e: ServerSyncEvent) => void;
+  onStatus: (s: 'connected' | 'reconnecting' | 'disconnected') => void;
+  onUnauthorized: () => void;
+}
+
+function parseSseFrame(frame: string): { event: string; data: string } | null {
+  const lines = frame.split(/\r?\n/);
+  let event = 'message';
+  const dataLines: string[] = [];
+
+  for (const line of lines) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('event:')) {
+      event = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      const value = line.slice(5);
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
+    }
+  }
+
+  if (dataLines.length === 0 && event === 'message') {
+    return null;
+  }
+
+  return { event, data: dataLines.join('\n') };
 }
 
 export interface BootstrapResponse {
@@ -38,6 +139,229 @@ export interface BootstrapResponse {
 }
 
 export const api = {
+  checkHealth: async (serverUrl: string): Promise<HealthResponse> => {
+    const base = normalizeServerUrl(serverUrl);
+    if (!base) {
+      throw new Error('Vui lòng nhập địa chỉ máy chủ hợp lệ.');
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${base}/api/health`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Máy chủ phản hồi lỗi (${res.status}).`);
+      }
+      let data: unknown;
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error('Phản hồi từ máy chủ không phải dữ liệu JSON hợp lệ.');
+      }
+      if (!data || typeof data !== 'object' || typeof (data as HealthResponse).ok !== 'boolean') {
+        throw new Error('Địa chỉ này không phải máy chủ Tạp Hóa POS.');
+      }
+      return data as HealthResponse;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('Hết thời gian chờ kết nối tới máy chủ (5 giây).');
+      }
+      if (err instanceof TypeError) {
+        throw new Error('Không thể kết nối tới máy chủ. Kiểm tra địa chỉ IP, cổng và mạng LAN.');
+      }
+      throw err instanceof Error ? err : new Error('Không thể kiểm tra kết nối máy chủ.');
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+
+  verifyToken: async (serverUrl: string, token: string): Promise<{ ok: boolean }> => {
+    const base = normalizeServerUrl(serverUrl);
+    if (!base) {
+      throw new Error('Vui lòng nhập địa chỉ máy chủ hợp lệ.');
+    }
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      throw new Error('Vui lòng nhập mã truy cập cửa hàng.');
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api/auth/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanToken}`,
+          'X-Client-Id': getClientId(),
+        },
+        body: JSON.stringify({ token: cleanToken }),
+      });
+    } catch {
+      throw new Error('Không thể kết nối tới máy chủ để xác thực.');
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      throw new Error('Mã truy cập không đúng.');
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || `Lỗi xác thực (${res.status}).`);
+    }
+    return { ok: true };
+  },
+
+  subscribeEvents: (handlers: SubscribeEventsHandlers): (() => void) => {
+    let disposed = false;
+    let attempt = 0;
+    let activeController: AbortController | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleReconnect = () => {
+      if (disposed) return;
+      handlers.onStatus('reconnecting');
+      const delay = SSE_BACKOFF_MS[Math.min(attempt, SSE_BACKOFF_MS.length - 1)];
+      attempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connect();
+      }, delay);
+    };
+
+    const connect = async () => {
+      if (disposed) return;
+      const token = getTokenForServer(getActiveServerUrl());
+      if (!token) {
+        clearActiveToken();
+        handlers.onStatus('disconnected');
+        handlers.onUnauthorized();
+        return;
+      }
+
+      const controller = new AbortController();
+      activeController = controller;
+
+      try {
+        const res = await fetch(buildApiUrl('/api/events'), {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'text/event-stream',
+            'X-Client-Id': getClientId(),
+          },
+          signal: controller.signal,
+        });
+
+        if (disposed || controller.signal.aborted) return;
+
+        if (res.status === 401) {
+          clearActiveToken();
+          handlers.onStatus('disconnected');
+          handlers.onUnauthorized();
+          return;
+        }
+
+        if (!res.ok || !res.body) {
+          scheduleReconnect();
+          return;
+        }
+
+        attempt = 0;
+        handlers.onStatus('connected');
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!disposed && !controller.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const parsedFrame = parseSseFrame(frame);
+            if (!parsedFrame) continue;
+            if (parsedFrame.event === 'connected') {
+              handlers.onStatus('connected');
+            } else if (parsedFrame.event === 'sync' && parsedFrame.data) {
+              handlers.onStatus('connected');
+              try {
+                const payload = JSON.parse(parsedFrame.data) as ServerSyncEvent;
+                if (payload && typeof payload.type === 'string') {
+                  handlers.onEvent(payload);
+                }
+              } catch {
+                // Ignore malformed sync payload
+              }
+            }
+          }
+        }
+
+        if (!disposed && !controller.signal.aborted) {
+          scheduleReconnect();
+        }
+      } catch {
+        if (!disposed && !controller.signal.aborted) {
+          scheduleReconnect();
+        }
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+        }
+      }
+    };
+
+    void connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+    };
+  },
+
+  downloadExport: async (resource: string): Promise<void> => {
+    const res = await fetch(buildApiUrl(`/api/export/${encodeURIComponent(resource)}`), {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+
+    if (res.status === 401) {
+      triggerUnauthorized();
+      throw new Error('Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng.');
+    }
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `Không thể xuất dữ liệu (${res.status}).`);
+    }
+
+    const filename = extractFilenameFromDisposition(
+      res.headers.get('content-disposition'),
+      `${resource}.csv`
+    );
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  },
+
   bootstrap: () => request<BootstrapResponse>('/api/bootstrap'),
   resetDemo: () => request<BootstrapResponse>('/api/data/reset', { method: 'POST' }),
 
@@ -156,28 +480,4 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
-
-  // CUPS Thermal Printing
-  listPrinters: () =>
-    request<{ printers: Array<{ name: string; status: string; isDefault: boolean }> }>(
-      '/api/printers'
-    ),
-  printOrderCups: (orderId: string, printerName?: string) =>
-    request<{ ok: boolean; printer: string; jobId: string; heightMm: number }>(
-      `/api/orders/${orderId}/print-cups`,
-      {
-        method: 'POST',
-        body: JSON.stringify(printerName ? { printer_name: printerName } : {}),
-      }
-    ),
-  printSampleCups: (printerName?: string) =>
-    request<{ ok: boolean; printer: string; jobId: string; heightMm: number }>(
-      '/api/print-cups/sample',
-      {
-        method: 'POST',
-        body: JSON.stringify(printerName ? { printer_name: printerName } : {}),
-      }
-    ),
-
-  exportUrl: (resource: string) => `/api/export/${resource}`,
 };

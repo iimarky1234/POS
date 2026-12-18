@@ -6,15 +6,21 @@
   "author": "iimarky1234",
   "type": "module",
   "main": "dist-electron/main.cjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -k \"npm:dev:server\" \"npm:dev:client\"",
-    "dev:server": "node ./node_modules/tsx/dist/cli.mjs watch server/index.ts",
+    "dev:server": "node ./node_modules/tsx/dist/cli.mjs watch server/start.ts",
     "dev:client": "node ./node_modules/vite/bin/vite.js",
-    "build": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
+    "build:server": "node scripts/build-server.mjs",
     "build:electron": "node scripts/build-electron.mjs",
-    "dist:linux": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz --publish never",
-    "dist:win": "npm run build && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip --publish never",
-    "start": "NODE_ENV=production node ./node_modules/tsx/dist/cli.mjs server/index.ts",
+    "dist:linux": "npm run build:client && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz --publish never",
+    "dist:win": "npm run build:client && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip --publish never",
+    "start": "NODE_ENV=production node dist-server/server.mjs",
+    "start:server": "NODE_ENV=production node ./node_modules/tsx/dist/cli.mjs server/start.ts",
     "test": "node ./node_modules/vitest/vitest.mjs run"
   },
   "dependencies": {
@@ -55,12 +61,6 @@
       "dist/**/*",
       "dist-electron/**/*",
       "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "server/render_k58.py",
-        "to": "render_k58.py"
-      }
     ],
     "linux": {
       "target": [

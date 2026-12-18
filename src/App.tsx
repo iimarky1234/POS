@@ -15,13 +15,21 @@ import type {
   Customer,
   Order,
   ProductWithDetails,
+  ServerSyncEvent,
   StoreSettings,
+  SyncResource,
   UiScale,
 } from '../shared/types.ts';
-import { api } from './api.ts';
+import { api, setUnauthorizedHandler } from './api.ts';
 import { ReceiptK58 } from './components/ReceiptK58.tsx';
 import { ReceiptModal } from './components/ReceiptModal.tsx';
+import { ServerConnectScreen } from './components/ServerConnectScreen.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
+import {
+  getActiveServerUrl,
+  getClientId,
+  getTokenForServer,
+} from './lib/connection.ts';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { DebtPage } from './pages/DebtPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
@@ -29,6 +37,7 @@ import { OrdersPage } from './pages/OrdersPage.tsx';
 import { PosPage } from './pages/PosPage.tsx';
 
 type NavTab = 'pos' | 'inventory' | 'debt' | 'orders' | 'dashboard';
+type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
 
 const UI_SCALE_STORAGE_KEY = 'pos_ui_scale';
 const SIDEBAR_STORAGE_KEY = 'pos_sidebar_collapsed';
@@ -39,6 +48,46 @@ const PAGE_TITLES: Record<NavTab, string> = {
   debt: 'Sổ nợ khách quen',
   orders: 'Lịch sử Đơn hàng',
   dashboard: 'Báo cáo & Thống kê',
+};
+
+const DEFAULT_SETTINGS: StoreSettings = {
+  store_name: 'Tạp Hóa Minh Anh',
+  store_address: '',
+  store_phone: '',
+  receipt_footer: 'Cảm ơn quý khách!',
+  auto_print_k58: false,
+  bank_bin: '970422',
+  bank_account_no: '',
+  bank_account_name: '',
+  search_provider: 'auto',
+  serper_api_key: '',
+  google_cse_api_key: '',
+  google_cse_cx: '',
+  ai_provider: 'gemini',
+  ai_api_key: '',
+  ai_model: '',
+  ai_base_url: '',
+};
+
+const CONNECTION_STATUS_UI: Record<
+  ConnectionStatus,
+  { label: string; dotClass: string; pillClass: string }
+> = {
+  connected: {
+    label: 'Trực tuyến',
+    dotClass: 'bg-emerald-500',
+    pillClass: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100',
+  },
+  reconnecting: {
+    label: 'Đang kết nối lại...',
+    dotClass: 'bg-amber-500 animate-pulse',
+    pillClass: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100',
+  },
+  disconnected: {
+    label: 'Mất kết nối',
+    dotClass: 'bg-rose-500',
+    pillClass: 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100',
+  },
 };
 
 function getInitialSidebarCollapsed(): boolean {
@@ -61,37 +110,43 @@ function getInitialUiScale(): UiScale {
   return 'medium';
 }
 
+function formatServerHostLabel(url: string): string {
+  if (!url) return 'Chưa kết nối';
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^https?:\/\//i, '');
+  }
+}
+
 export function App() {
+  const initialActiveUrl = useMemo(() => getActiveServerUrl(), []);
+  const initialHasAuth = useMemo(() => {
+    const token = initialActiveUrl ? getTokenForServer(initialActiveUrl) : '';
+    return Boolean(initialActiveUrl && token);
+  }, [initialActiveUrl]);
+
+  const [serverUrl, setServerUrl] = useState<string>(initialActiveUrl);
+  const [connected, setConnected] = useState<boolean>(initialHasAuth);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(
+    initialHasAuth ? 'reconnecting' : 'disconnected'
+  );
+  const [connectionEpoch, setConnectionEpoch] = useState(0);
+  const [showServerModal, setShowServerModal] = useState(false);
+  const [connectMessage, setConnectMessage] = useState('');
+
   const [activeTab, setActiveTab] = useState<NavTab>('pos');
   const [inventoryFilter, setInventoryFilter] = useState<'all' | 'expiring' | 'low'>('all');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialSidebarCollapsed);
+  const [uiScale, setUiScale] = useState<UiScale>(getInitialUiScale);
 
   const [products, setProducts] = useState<ProductWithDetails[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [settings, setSettings] = useState<StoreSettings>({
-    store_name: 'Tạp Hóa Minh Anh',
-    store_address: '',
-    store_phone: '',
-    receipt_footer: 'Cảm ơn quý khách!',
-    auto_print_k58: false,
-    cups_printer_name: '',
-    direct_cups_print: false,
-    bank_bin: '970422',
-    bank_account_no: '',
-    bank_account_name: '',
-    search_provider: 'auto',
-    serper_api_key: '',
-    google_cse_api_key: '',
-    google_cse_cx: '',
-    ai_provider: 'gemini',
-    ai_api_key: '',
-    ai_model: '',
-    ai_base_url: '',
-    ui_scale: getInitialUiScale(),
-  });
-  const [loading, setLoading] = useState(true);
-  const [dataDir, setDataDir] = useState<string>('');
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+  const [loading, setLoading] = useState(initialHasAuth);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [syncTick, setSyncTick] = useState(0);
   const [toast, setToast] = useState<string>('');
   const [showSettings, setShowSettings] = useState(false);
 
@@ -111,6 +166,19 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const handleUnauthorized = useCallback(() => {
+    setConnected(false);
+    setConnectionStatus('disconnected');
+    setShowServerModal(false);
+    setConnectMessage('Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng. Vui lòng đăng nhập lại.');
+    showToast('Mã truy cập không hợp lệ hoặc đã hết hạn.');
+  }, [showToast]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(handleUnauthorized);
+    return () => setUnauthorizedHandler(null);
+  }, [handleUnauthorized]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -119,7 +187,8 @@ export function App() {
       setCustomers(data.customers);
       setOrders(data.orders);
       setSettings(data.settings);
-      if (data.data_dir) setDataDir(data.data_dir);
+      setHasLoadedOnce(true);
+      setSyncTick((t) => t + 1);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
     } finally {
@@ -127,30 +196,84 @@ export function App() {
     }
   }, [showToast]);
 
-  useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+  const reloadResource = useCallback(async (resource: SyncResource) => {
+    try {
+      switch (resource) {
+        case 'products': {
+          const nextProducts = await api.listProducts();
+          setProducts(nextProducts);
+          setSyncTick((t) => t + 1);
+          break;
+        }
+        case 'customers': {
+          const nextCustomers = await api.listCustomers();
+          setCustomers(nextCustomers);
+          setSyncTick((t) => t + 1);
+          break;
+        }
+        case 'orders': {
+          const nextOrders = await api.listOrders();
+          setOrders(nextOrders);
+          setSyncTick((t) => t + 1);
+          break;
+        }
+        case 'settings': {
+          const nextSettings = await api.getSettings();
+          setSettings(nextSettings);
+          break;
+        }
+        case 'all': {
+          const data = await api.bootstrap();
+          setProducts(data.products);
+          setCustomers(data.customers);
+          setOrders(data.orders);
+          setSettings(data.settings);
+          setHasLoadedOnce(true);
+          setSyncTick((t) => t + 1);
+          break;
+        }
+      }
+    } catch {
+      // Background SSE refresh errors are ignored; connection status reflects transport state
+    }
+  }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.uiScale = settings.ui_scale;
+    if (!connected) return;
+    void loadAll();
+  }, [connected, connectionEpoch, loadAll]);
+
+  useEffect(() => {
+    if (!connected) {
+      setConnectionStatus('disconnected');
+      return;
+    }
+
+    const clientId = getClientId();
+    const unsubscribe = api.subscribeEvents({
+      onStatus: setConnectionStatus,
+      onUnauthorized: handleUnauthorized,
+      onEvent: (event: ServerSyncEvent) => {
+        if (event.client_id && event.client_id === clientId) return;
+        void reloadResource(event.type);
+      },
+    });
+
+    return unsubscribe;
+  }, [connected, serverUrl, connectionEpoch, handleUnauthorized, reloadResource]);
+
+  useEffect(() => {
+    document.documentElement.dataset.uiScale = uiScale;
     try {
-      localStorage.setItem(UI_SCALE_STORAGE_KEY, settings.ui_scale);
+      localStorage.setItem(UI_SCALE_STORAGE_KEY, uiScale);
     } catch {
       // Ignore storage errors
     }
-  }, [settings.ui_scale]);
+  }, [uiScale]);
 
-  const handleChangeUiScale = useCallback(
-    async (nextScale: UiScale) => {
-      setSettings((prev) => ({ ...prev, ui_scale: nextScale }));
-      try {
-        await api.updateSettings({ ui_scale: nextScale });
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Không thể lưu cỡ hiển thị.');
-      }
-    },
-    [showToast]
-  );
+  const handleChangeUiScale = useCallback((nextScale: UiScale) => {
+    setUiScale(nextScale);
+  }, []);
 
   const triggerPrintK58 = useCallback((order: Order) => {
     setPrintOrder(order);
@@ -158,18 +281,6 @@ export function App() {
       window.print();
     }, 180);
   }, []);
-
-  const handlePrintCups = useCallback(
-    async (order: Order) => {
-      try {
-        const res = await api.printOrderCups(order.id);
-        showToast(`Đã gửi in thẳng tới ${res.printer} (${res.jobId}, dài ${res.heightMm}mm)`);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Lỗi in thẳng qua CUPS.');
-      }
-    },
-    [showToast]
-  );
 
   const alertCount = useMemo(
     () =>
@@ -197,6 +308,35 @@ export function App() {
     });
   }, []);
 
+  const serverHostLabel = useMemo(() => formatServerHostLabel(serverUrl), [serverUrl]);
+  const statusUi = CONNECTION_STATUS_UI[connectionStatus];
+
+  if (!connected) {
+    return (
+      <>
+        <ServerConnectScreen
+          mode="screen"
+          initialUrl={serverUrl}
+          initialMessage={connectMessage}
+          onConnected={(nextUrl) => {
+            setServerUrl(nextUrl);
+            setConnectMessage('');
+            setHasLoadedOnce(false);
+            setConnected(true);
+            setConnectionStatus('reconnecting');
+            setConnectionEpoch((e) => e + 1);
+          }}
+        />
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-2xl">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400" />
+            <span>{toast}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
       <div className="app-shell flex min-h-screen bg-[#f3f5f9] text-slate-900">
@@ -222,7 +362,7 @@ export function App() {
                     {settings.store_name}
                   </div>
                   <div className="truncate text-[0.6875rem] font-semibold text-slate-400">
-                    POS &amp; Kho CSV
+                    {serverHostLabel}
                   </div>
                 </div>
               )}
@@ -355,12 +495,22 @@ export function App() {
                     {PAGE_TITLES[activeTab]}
                   </h1>
                   <div className="truncate text-[0.6875rem] font-semibold text-slate-500">
-                    {settings.store_name} • Quản lý bán hàng &amp; kho CSV
+                    {settings.store_name} • Máy chủ: {serverHostLabel}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowServerModal(true)}
+                  title="Bấm để xem hoặc đổi máy chủ kết nối"
+                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition ${statusUi.pillClass}`}
+                >
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dotClass}`} />
+                  <span>{statusUi.label}</span>
+                </button>
+
                 <div
                   role="group"
                   aria-label="Cỡ hiển thị giao diện"
@@ -378,9 +528,9 @@ export function App() {
                       key={opt.value}
                       type="button"
                       onClick={() => handleChangeUiScale(opt.value)}
-                      aria-pressed={settings.ui_scale === opt.value}
+                      aria-pressed={uiScale === opt.value}
                       className={`rounded-lg px-2.5 py-1 text-xs font-extrabold transition ${
-                        settings.ui_scale === opt.value
+                        uiScale === opt.value
                           ? 'bg-blue-600 text-white shadow-sm'
                           : 'text-slate-600 hover:bg-white hover:text-slate-900'
                       }`}
@@ -390,8 +540,8 @@ export function App() {
                   ))}
                 </div>
                 <button
-                  onClick={loadAll}
-                  title="Tải lại từ file CSV"
+                  onClick={() => void loadAll()}
+                  title="Tải lại dữ liệu từ máy chủ"
                   className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
                 >
                   <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -443,137 +593,138 @@ export function App() {
 
           {/* Main Content */}
           <main className="mx-auto w-full max-w-[1680px] flex-1 p-4">
-          {loading && products.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-16 text-center text-base font-bold text-slate-500">
-              Đang khởi tạo dữ liệu cửa hàng...
-            </div>
-          ) : (
-            <>
-              {activeTab === 'pos' && (
-                <PosPage
-                  products={products}
-                  customers={customers}
-                  settings={settings}
-                  onCreateCustomer={async (input) => {
-                    const created = await api.createCustomer(input);
-                    setCustomers((prev) => [...prev, created]);
-                    showToast(`Đã thêm khách hàng: ${created.name}`);
-                    return created;
-                  }}
-                  onCompleteOrder={async (params) => {
-                    const order = await api.createOrder(params);
-                    await loadAll();
-                    setPrintOrder(order);
-                    setReceiptModalState({ order, isNewSale: true });
-                    if (settings.auto_print_k58) {
-                      if (settings.direct_cups_print) {
-                        handlePrintCups(order);
-                      } else {
+            {!hasLoadedOnce && loading && products.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-16 text-center text-base font-bold text-slate-500">
+                Đang tải dữ liệu từ máy chủ...
+              </div>
+            ) : (
+              <>
+                {activeTab === 'pos' && (
+                  <PosPage
+                    products={products}
+                    customers={customers}
+                    settings={settings}
+                    uiScale={uiScale}
+                    onCreateCustomer={async (input) => {
+                      const created = await api.createCustomer(input);
+                      setCustomers((prev) => [...prev, created]);
+                      showToast(`Đã thêm khách hàng: ${created.name}`);
+                      return created;
+                    }}
+                    onCompleteOrder={async (params) => {
+                      const order = await api.createOrder(params);
+                      await loadAll();
+                      setPrintOrder(order);
+                      setReceiptModalState({ order, isNewSale: true });
+                      if (settings.auto_print_k58) {
                         triggerPrintK58(order);
                       }
-                    }
-                    showToast(`Đã lưu đơn ${order.order_code} (${formatVND(order.total)})`);
-                    return order;
-                  }}
-                  onToast={showToast}
-                />
-              )}
+                      showToast(`Đã lưu đơn ${order.order_code} (${formatVND(order.total)})`);
+                      return order;
+                    }}
+                    onToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'inventory' && (
-                <InventoryPage
-                  products={products}
-                  initialFilter={inventoryFilter}
-                  onCreateProduct={async (input) => {
-                    await api.createProduct(input);
-                    await loadAll();
-                    showToast('Đã thêm sản phẩm mới vào kho.');
-                  }}
-                  onUpdateProduct={async (id, input) => {
-                    await api.updateProduct(id, input);
-                    await loadAll();
-                    showToast('Đã cập nhật sản phẩm.');
-                  }}
-                  onDeleteProduct={async (id) => {
-                    await api.deleteProduct(id);
-                    await loadAll();
-                    showToast('Đã xóa sản phẩm.');
-                  }}
-                  onBulkDelete={async (ids) => {
-                    const res = await api.bulkDeleteProducts(ids);
-                    await loadAll();
-                    showToast(`Đã xóa ${res.deleted} sản phẩm đã chọn.`);
-                  }}
-                  onBulkUpdate={async (ids, patch) => {
-                    const res = await api.bulkUpdateProducts(ids, patch);
-                    await loadAll();
-                    showToast(`Đã cập nhật ${res.updated} sản phẩm đã chọn.`);
-                  }}
-                  onStockIn={async (id, input) => {
-                    await api.stockIn(id, input);
-                    await loadAll();
-                    showToast('Đã nhập hàng và cập nhật giá vốn bình quân.');
-                  }}
-                  onAdjustStock={async (id, input) => {
-                    await api.adjustStock(id, input);
-                    await loadAll();
-                    showToast('Đã cập nhật kiểm kho.');
-                  }}
-                  onImported={async () => {
-                    await loadAll();
-                    showToast('Đã nhập danh sách sản phẩm từ CSV.');
-                  }}
-                  onToast={showToast}
-                />
-              )}
+                {activeTab === 'inventory' && (
+                  <InventoryPage
+                    products={products}
+                    initialFilter={inventoryFilter}
+                    onCreateProduct={async (input) => {
+                      await api.createProduct(input);
+                      await loadAll();
+                      showToast('Đã thêm sản phẩm mới vào kho.');
+                    }}
+                    onUpdateProduct={async (id, input) => {
+                      await api.updateProduct(id, input);
+                      await loadAll();
+                      showToast('Đã cập nhật sản phẩm.');
+                    }}
+                    onDeleteProduct={async (id) => {
+                      await api.deleteProduct(id);
+                      await loadAll();
+                      showToast('Đã xóa sản phẩm.');
+                    }}
+                    onBulkDelete={async (ids) => {
+                      const res = await api.bulkDeleteProducts(ids);
+                      await loadAll();
+                      showToast(`Đã xóa ${res.deleted} sản phẩm đã chọn.`);
+                    }}
+                    onBulkUpdate={async (ids, patch) => {
+                      const res = await api.bulkUpdateProducts(ids, patch);
+                      await loadAll();
+                      showToast(`Đã cập nhật ${res.updated} sản phẩm đã chọn.`);
+                    }}
+                    onStockIn={async (id, input) => {
+                      await api.stockIn(id, input);
+                      await loadAll();
+                      showToast('Đã nhập hàng và cập nhật giá vốn bình quân.');
+                    }}
+                    onAdjustStock={async (id, input) => {
+                      await api.adjustStock(id, input);
+                      await loadAll();
+                      showToast('Đã cập nhật kiểm kho.');
+                    }}
+                    onImported={async () => {
+                      await loadAll();
+                      showToast('Đã nhập danh sách sản phẩm từ CSV.');
+                    }}
+                    onToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'debt' && (
-                <DebtPage
-                  customers={customers}
-                  onCreateCustomer={async (input) => {
-                    const created = await api.createCustomer(input);
-                    setCustomers((prev) => [...prev, created]);
-                    showToast(`Đã thêm khách hàng: ${created.name}`);
-                    return created;
-                  }}
-                  onPayDebt={async (customerId, input) => {
-                    await api.payDebt(customerId, input);
-                    await loadAll();
-                    showToast(`Đã ghi nhận thu nợ ${formatVND(input.amount)}`);
-                  }}
-                  onDeleteCustomer={async (customerId) => {
-                    await api.deleteCustomer(customerId);
-                    await loadAll();
-                    showToast('Đã xóa khách hàng khỏi sổ nợ.');
-                  }}
-                />
-              )}
+                {activeTab === 'debt' && (
+                  <DebtPage
+                    customers={customers}
+                    onCreateCustomer={async (input) => {
+                      const created = await api.createCustomer(input);
+                      setCustomers((prev) => [...prev, created]);
+                      showToast(`Đã thêm khách hàng: ${created.name}`);
+                      return created;
+                    }}
+                    onPayDebt={async (customerId, input) => {
+                      await api.payDebt(customerId, input);
+                      await loadAll();
+                      showToast(`Đã ghi nhận thu nợ ${formatVND(input.amount)}`);
+                    }}
+                    onDeleteCustomer={async (customerId) => {
+                      await api.deleteCustomer(customerId);
+                      await loadAll();
+                      showToast('Đã xóa khách hàng khỏi sổ nợ.');
+                    }}
+                    onToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'orders' && (
-                <OrdersPage
-                  orders={orders}
-                  onReprint={(order) => {
-                    setPrintOrder(order);
-                    setReceiptModalState({ order, isNewSale: false });
-                  }}
-                  onVoidOrder={async (orderId, reason) => {
-                    await api.voidOrder(orderId, reason);
-                    await loadAll();
-                    showToast('Đã hủy đơn và hoàn lại tồn kho / công nợ.');
-                  }}
-                />
-              )}
+                {activeTab === 'orders' && (
+                  <OrdersPage
+                    orders={orders}
+                    onReprint={(order) => {
+                      setPrintOrder(order);
+                      setReceiptModalState({ order, isNewSale: false });
+                    }}
+                    onVoidOrder={async (orderId, reason) => {
+                      await api.voidOrder(orderId, reason);
+                      await loadAll();
+                      showToast('Đã hủy đơn và hoàn lại tồn kho / công nợ.');
+                    }}
+                    onToast={showToast}
+                  />
+                )}
 
-              {activeTab === 'dashboard' && (
-                <DashboardPage
-                  onJumpInventory={(filter) => {
-                    setInventoryFilter(filter);
-                    setActiveTab('inventory');
-                  }}
-                  onJumpDebt={() => setActiveTab('debt')}
-                />
-              )}
-            </>
-          )}
+                {activeTab === 'dashboard' && (
+                  <DashboardPage
+                    syncTick={syncTick}
+                    onJumpInventory={(filter) => {
+                      setInventoryFilter(filter);
+                      setActiveTab('inventory');
+                    }}
+                    onJumpDebt={() => setActiveTab('debt')}
+                    onToast={showToast}
+                  />
+                )}
+              </>
+            )}
           </main>
         </div>
 
@@ -591,7 +742,6 @@ export function App() {
             settings={settings}
             isNewSale={receiptModalState.isNewSale}
             onPrint={() => triggerPrintK58(receiptModalState.order)}
-            onPrintCups={() => handlePrintCups(receiptModalState.order)}
             onClose={() => setReceiptModalState(null)}
           />
         )}
@@ -599,7 +749,10 @@ export function App() {
         {showSettings && (
           <SettingsModal
             settings={settings}
-            dataDir={dataDir}
+            uiScale={uiScale}
+            onChangeUiScale={handleChangeUiScale}
+            serverUrl={serverUrl}
+            onOpenServerSwitch={() => setShowServerModal(true)}
             onSave={async (next) => {
               const updated = await api.updateSettings(next);
               setSettings(updated);
@@ -611,10 +764,30 @@ export function App() {
               setCustomers(data.customers);
               setOrders(data.orders);
               setSettings(data.settings);
-              if (data.data_dir) setDataDir(data.data_dir);
+              setSyncTick((t) => t + 1);
               showToast('Đã khôi phục dữ liệu mẫu.');
             }}
             onClose={() => setShowSettings(false)}
+          />
+        )}
+
+        {showServerModal && (
+          <ServerConnectScreen
+            mode="modal"
+            initialUrl={serverUrl}
+            onConnected={(nextUrl) => {
+              const changed = nextUrl !== serverUrl;
+              setServerUrl(nextUrl);
+              setShowServerModal(false);
+              setConnectMessage('');
+              if (changed) {
+                setHasLoadedOnce(false);
+              }
+              setConnectionStatus('reconnecting');
+              setConnectionEpoch((e) => e + 1);
+              showToast(`Đã kết nối tới ${formatServerHostLabel(nextUrl)}`);
+            }}
+            onClose={() => setShowServerModal(false)}
           />
         )}
       </div>

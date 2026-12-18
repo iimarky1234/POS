@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-server
+dist-electron
+release
+data
+.git
+.env
+.env.*
+*.log
+tsconfig.tsbuildinfo
+.npmrc

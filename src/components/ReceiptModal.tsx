@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { CheckCircle2, Loader2, Printer, X } from 'lucide-react';
+import { CheckCircle2, Printer, X } from 'lucide-react';
 import { formatVND } from '../../shared/format.ts';
 import type { Order, StoreSettings } from '../../shared/types.ts';
 import { ReceiptK58 } from './ReceiptK58.tsx';
@@ -9,7 +8,6 @@ interface ReceiptModalProps {
   settings: StoreSettings;
   isNewSale?: boolean;
   onPrint: () => void;
-  onPrintCups?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -18,21 +16,8 @@ export function ReceiptModal({
   settings,
   isNewSale = false,
   onPrint,
-  onPrintCups,
   onClose,
 }: ReceiptModalProps) {
-  const [printingCups, setPrintingCups] = useState(false);
-
-  const handlePrintCupsClick = async () => {
-    if (!onPrintCups || printingCups) return;
-    setPrintingCups(true);
-    try {
-      await onPrintCups();
-    } finally {
-      setPrintingCups(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
       <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
@@ -63,20 +48,6 @@ export function ReceiptModal({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-200 bg-white px-5 py-4">
-          {onPrintCups && (
-            <button
-              onClick={handlePrintCupsClick}
-              disabled={printingCups}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {printingCups ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Printer className="h-4 w-4" />
-              )}
-              {printingCups ? 'Đang in...' : 'In thẳng (CUPS)'}
-            </button>
-          )}
           <button
             onClick={onPrint}
             className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 py-3 text-sm font-bold text-white hover:bg-blue-700"

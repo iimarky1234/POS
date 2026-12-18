@@ -145,8 +145,6 @@ export interface StoreSettings {
   store_phone: string;
   receipt_footer: string;
   auto_print_k58: boolean;
-  cups_printer_name: string;
-  direct_cups_print: boolean;
   bank_bin: string;
   bank_account_no: string;
   bank_account_name: string;
@@ -158,7 +156,21 @@ export interface StoreSettings {
   ai_api_key: string;
   ai_model: string;
   ai_base_url: string;
-  ui_scale: UiScale;
+}
+
+export type SyncResource = 'products' | 'customers' | 'orders' | 'settings' | 'all';
+
+export interface ServerSyncEvent {
+  type: SyncResource;
+  ts: string;
+  client_id?: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  version: string;
+  auth_required: boolean;
+  time: string;
 }
 
 export interface DashboardSummary {

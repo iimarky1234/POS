@@ -3,17 +3,16 @@ import express from 'express';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
+import type { HealthResponse } from '../shared/types.ts';
 import { lookupBarcode, testAiBarcodeLookup } from './barcodeLookup.ts';
-import {
-  buildSampleOrder,
-  listCupsPrinters,
-  printOrderViaCups,
-} from './cupsPrint.ts';
+import { isTokenValid, resolveAccessToken } from './env.ts';
+import { broadcastSyncEvent, closeAllSseClients, registerSseClient } from './events.ts';
 import {
   adjustProductStock,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
+  closeDb,
   createCustomer,
   createOrder,
   createProduct,
@@ -23,8 +22,8 @@ import {
   exportCsvResource,
   getCustomerDebtTransactions,
   getCustomers,
-  getDataDir,
   getDashboardSummary,
+  getDataDir,
   getOrdersWithItems,
   getProductsWithDetails,
   getSettings,
@@ -39,365 +38,440 @@ import {
   voidOrder,
 } from './store.ts';
 
-const app = express();
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+function readDefaultVersion(): string {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    if (typeof parsed.version === 'string' && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback if package.json is unavailable
+  }
+  return '1.1.0';
+}
 
 function handleError(res: express.Response, err: unknown) {
   const message = err instanceof Error ? err.message : 'Lỗi máy chủ không xác định.';
   res.status(400).json({ error: message });
 }
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString(), data_dir: getDataDir() });
-});
+function extractBearerToken(req: express.Request): string {
+  const authHeader = req.header('authorization');
+  if (!authHeader) return '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
+}
 
-app.get('/api/bootstrap', async (_req, res) => {
-  try {
-    const [products, customers, orders, settings] = await Promise.all([
-      getProductsWithDetails(),
-      getCustomers(),
-      getOrdersWithItems(),
-      getSettings(),
-    ]);
-    res.json({ products, customers, orders, settings, data_dir: getDataDir() });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+function getClientId(req: express.Request): string | undefined {
+  const val = req.header('x-client-id');
+  return val ? val : undefined;
+}
 
-app.get('/api/products', async (_req, res) => {
-  try {
-    res.json(await getProductsWithDetails());
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+export interface CreatePosAppOptions {
+  accessToken: string;
+  distDir?: string;
+  serveStatic?: boolean;
+  version?: string;
+}
 
-app.post('/api/products', async (req, res) => {
-  try {
-    res.status(201).json(await createProduct(req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+export function createPosApp(options: CreatePosAppOptions): express.Express {
+  const app = express();
+  const accessToken = options.accessToken;
+  const version = options.version || readDefaultVersion();
 
-app.post('/api/products/bulk-create', async (req, res) => {
-  try {
-    const items = Array.isArray(req.body?.items) ? req.body.items : [];
-    res.status(201).json(await bulkCreateProducts(items));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.use(cors());
+  app.use(express.json({ limit: '10mb' }));
 
-app.get('/api/barcode-lookup/:barcode', async (req, res) => {
-  try {
-    const settings = await getSettings();
-    res.json(await lookupBarcode(req.params.barcode, settings));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.get('/api/health', (_req, res) => {
+    const payload: HealthResponse = {
+      ok: true,
+      version,
+      auth_required: true,
+      time: new Date().toISOString(),
+    };
+    res.json(payload);
+  });
 
-app.post('/api/barcode-lookup/test-ai', async (req, res) => {
-  try {
-    res.json(await testAiBarcodeLookup(req.body || {}));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.post('/api/auth/verify', (req, res) => {
+    const bearer = extractBearerToken(req);
+    const bodyToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const candidate = bearer || bodyToken;
 
-app.post('/api/products/import-csv', async (req, res) => {
-  try {
-    const csvContent = String(req.body?.csv_content || '');
-    const mode = req.body?.mode === 'skip_existing' ? 'skip_existing' : 'upsert';
-    res.json(await importProductsCsv(csvContent, mode));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.put('/api/products/:id', async (req, res) => {
-  try {
-    res.json(await updateProduct(req.params.id, req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.delete('/api/products/:id', async (req, res) => {
-  try {
-    await deleteProduct(req.params.id);
-    res.json({ ok: true });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/products/bulk-delete', async (req, res) => {
-  try {
-    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-    res.json({ ok: true, ...(await bulkDeleteProducts(ids)) });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/products/bulk-update', async (req, res) => {
-  try {
-    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-    const patch: { category?: string; is_quick_access?: boolean } = {};
-    if (typeof req.body?.category === 'string') patch.category = req.body.category;
-    if (typeof req.body?.is_quick_access === 'boolean') {
-      patch.is_quick_access = req.body.is_quick_access;
-    }
-    res.json({ ok: true, ...(await bulkUpdateProducts(ids, patch)) });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/products/:id/stock-in', async (req, res) => {
-  try {
-    res.json(await stockInProduct(req.params.id, req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/products/:id/adjust', async (req, res) => {
-  try {
-    res.json(await adjustProductStock(req.params.id, req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.get('/api/stock-logs', async (_req, res) => {
-  try {
-    res.json(await getStockLogs());
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.get('/api/customers', async (_req, res) => {
-  try {
-    res.json(await getCustomers());
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/customers', async (req, res) => {
-  try {
-    res.status(201).json(await createCustomer(req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.put('/api/customers/:id', async (req, res) => {
-  try {
-    res.json(await updateCustomer(req.params.id, req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.delete('/api/customers/:id', async (req, res) => {
-  try {
-    await deleteCustomer(req.params.id);
-    res.json({ ok: true });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.get('/api/customers/:id/transactions', async (req, res) => {
-  try {
-    res.json(await getCustomerDebtTransactions(req.params.id));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/customers/:id/pay-debt', async (req, res) => {
-  try {
-    res.json(await recordDebtPayment(req.params.id, req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.get('/api/orders', async (_req, res) => {
-  try {
-    res.json(await getOrdersWithItems());
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/orders', async (req, res) => {
-  try {
-    res.status(201).json(await createOrder(req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/orders/:id/void', async (req, res) => {
-  try {
-    res.json(await voidOrder(req.params.id, req.body?.reason || ''));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.get('/api/printers', async (_req, res) => {
-  try {
-    res.json({ printers: await listCupsPrinters() });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-app.post('/api/orders/:id/print-cups', async (req, res) => {
-  try {
-    const orders = await getOrdersWithItems();
-    const order = orders.find((o) => o.id === req.params.id);
-    if (!order) {
-      res.status(404).json({ error: 'Không tìm thấy hóa đơn.' });
+    if (!isTokenValid(candidate, accessToken)) {
+      res.status(401).json({ error: 'Mã truy cập không đúng.' });
       return;
     }
-    const settings = await getSettings();
-    const result = await printOrderViaCups(order, settings, req.body?.printer_name);
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+    res.json({ ok: true });
+  });
 
-app.post('/api/print-cups/sample', async (req, res) => {
-  try {
-    const settings = await getSettings();
-    const result = await printOrderViaCups(buildSampleOrder(), settings, req.body?.printer_name);
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.use('/api', (req, res, next) => {
+    const token = extractBearerToken(req);
+    if (!isTokenValid(token, accessToken)) {
+      res.status(401).json({ error: 'Chưa xác thực hoặc mã truy cập không hợp lệ.' });
+      return;
+    }
+    next();
+  });
 
-app.get('/api/reports/dashboard', async (req, res) => {
-  try {
-    const days = Number(req.query.days) === 30 ? 30 : 7;
-    res.json(await getDashboardSummary(days));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.get('/api/events', (req, res) => {
+    registerSseClient(req, res);
+  });
 
-app.get('/api/settings', async (_req, res) => {
-  try {
-    res.json(await getSettings());
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.get('/api/bootstrap', async (_req, res) => {
+    try {
+      const [products, customers, orders, settings] = await Promise.all([
+        getProductsWithDetails(),
+        getCustomers(),
+        getOrdersWithItems(),
+        getSettings(),
+      ]);
+      res.json({ products, customers, orders, settings, data_dir: getDataDir() });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
 
-app.put('/api/settings', async (req, res) => {
-  try {
-    res.json(await updateSettings(req.body));
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.get('/api/products', async (_req, res) => {
+    try {
+      res.json(await getProductsWithDetails());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
 
-app.get('/api/export/:resource', async (req, res) => {
-  try {
-    const { filename, content } = await exportCsvResource(req.params.resource);
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send(content);
-  } catch (err) {
-    handleError(res, err);
-  }
-});
+  app.post('/api/products', async (req, res) => {
+    try {
+      const created = await createProduct(req.body);
+      broadcastSyncEvent('products', getClientId(req));
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
 
-app.post('/api/data/reset', async (_req, res) => {
-  try {
-    await resetDemoData();
-    const [products, customers, orders, settings] = await Promise.all([
-      getProductsWithDetails(),
-      getCustomers(),
-      getOrdersWithItems(),
-      getSettings(),
-    ]);
-    res.json({ products, customers, orders, settings, data_dir: getDataDir() });
-  } catch (err) {
-    handleError(res, err);
+  app.post('/api/products/bulk-create', async (req, res) => {
+    try {
+      const items = Array.isArray(req.body?.items) ? req.body.items : [];
+      const result = await bulkCreateProducts(items);
+      broadcastSyncEvent('products', getClientId(req));
+      res.status(201).json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/barcode-lookup/:barcode', async (req, res) => {
+    try {
+      const settings = await getSettings();
+      res.json(await lookupBarcode(req.params.barcode, settings));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/barcode-lookup/test-ai', async (req, res) => {
+    try {
+      res.json(await testAiBarcodeLookup(req.body || {}));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/import-csv', async (req, res) => {
+    try {
+      const csvContent = String(req.body?.csv_content || '');
+      const mode = req.body?.mode === 'skip_existing' ? 'skip_existing' : 'upsert';
+      const result = await importProductsCsv(csvContent, mode);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/products/:id', async (req, res) => {
+    try {
+      const updated = await updateProduct(req.params.id, req.body);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/products/:id', async (req, res) => {
+    try {
+      await deleteProduct(req.params.id);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/bulk-delete', async (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+      const result = await bulkDeleteProducts(ids);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/bulk-update', async (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+      const patch: { category?: string; is_quick_access?: boolean } = {};
+      if (typeof req.body?.category === 'string') patch.category = req.body.category;
+      if (typeof req.body?.is_quick_access === 'boolean') {
+        patch.is_quick_access = req.body.is_quick_access;
+      }
+      const result = await bulkUpdateProducts(ids, patch);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/:id/stock-in', async (req, res) => {
+    try {
+      const updated = await stockInProduct(req.params.id, req.body);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/:id/adjust', async (req, res) => {
+    try {
+      const updated = await adjustProductStock(req.params.id, req.body);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/stock-logs', async (_req, res) => {
+    try {
+      res.json(await getStockLogs());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/customers', async (_req, res) => {
+    try {
+      res.json(await getCustomers());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/customers', async (req, res) => {
+    try {
+      const created = await createCustomer(req.body);
+      broadcastSyncEvent('customers', getClientId(req));
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/customers/:id', async (req, res) => {
+    try {
+      const updated = await updateCustomer(req.params.id, req.body);
+      broadcastSyncEvent('customers', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/customers/:id', async (req, res) => {
+    try {
+      await deleteCustomer(req.params.id);
+      broadcastSyncEvent('customers', getClientId(req));
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/customers/:id/transactions', async (req, res) => {
+    try {
+      res.json(await getCustomerDebtTransactions(req.params.id));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/customers/:id/pay-debt', async (req, res) => {
+    try {
+      const result = await recordDebtPayment(req.params.id, req.body);
+      broadcastSyncEvent('customers', getClientId(req));
+      res.json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/orders', async (_req, res) => {
+    try {
+      res.json(await getOrdersWithItems());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/orders', async (req, res) => {
+    try {
+      const created = await createOrder(req.body);
+      broadcastSyncEvent('all', getClientId(req));
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/orders/:id/void', async (req, res) => {
+    try {
+      const voided = await voidOrder(req.params.id, req.body?.reason || '');
+      broadcastSyncEvent('all', getClientId(req));
+      res.json(voided);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/reports/dashboard', async (req, res) => {
+    try {
+      const days = Number(req.query.days) === 30 ? 30 : 7;
+      res.json(await getDashboardSummary(days));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/settings', async (_req, res) => {
+    try {
+      res.json(await getSettings());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/settings', async (req, res) => {
+    try {
+      const updated = await updateSettings(req.body);
+      broadcastSyncEvent('settings', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/export/:resource', async (req, res) => {
+    try {
+      const { filename, content } = await exportCsvResource(req.params.resource);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(content);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/data/reset', async (req, res) => {
+    try {
+      await resetDemoData();
+      const [products, customers, orders, settings] = await Promise.all([
+        getProductsWithDetails(),
+        getCustomers(),
+        getOrdersWithItems(),
+        getSettings(),
+      ]);
+      broadcastSyncEvent('all', getClientId(req));
+      res.json({ products, customers, orders, settings, data_dir: getDataDir() });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  const distDir = options.distDir || path.resolve(process.cwd(), 'dist');
+  const shouldServeStatic =
+    options.serveStatic ?? process.env.NODE_ENV === 'production';
+
+  if (shouldServeStatic && fs.existsSync(distDir)) {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'API route not found.' });
+    });
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
-});
+
+  return app;
+}
 
 export interface StartServerOptions {
   port?: number;
   host?: string;
   distDir?: string;
   dataDir?: string;
+  dbPath?: string;
   serveStatic?: boolean;
+  accessToken?: string;
+  version?: string;
 }
 
 export async function startPosServer(
   options: StartServerOptions = {}
 ): Promise<{ port: number; server: http.Server; close: () => Promise<void> }> {
+  const accessToken = resolveAccessToken(options.accessToken);
+
   if (options.dataDir) {
     process.env.POS_DATA_DIR = options.dataDir;
   }
-
-  const distDir = options.distDir || path.resolve(process.cwd(), 'dist');
-  const shouldServeStatic =
-    options.serveStatic ?? process.env.NODE_ENV === 'production';
-
-  const runtimeApp = express();
-  runtimeApp.use(app);
-
-  if (shouldServeStatic && fs.existsSync(distDir)) {
-    runtimeApp.use(express.static(distDir));
-    runtimeApp.get('/{*splat}', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (options.dbPath) {
+    process.env.POS_DB_PATH = options.dbPath;
   }
 
   await ensureInitialized();
+
+  const app = createPosApp({
+    accessToken,
+    distDir: options.distDir,
+    serveStatic: options.serveStatic,
+    version: options.version,
+  });
 
   const port = options.port ?? (Number(process.env.PORT) || 3001);
   const host = options.host || '127.0.0.1';
 
   const server = await new Promise<http.Server>((resolve, reject) => {
-    const srv = runtimeApp.listen(port, host, () => resolve(srv));
+    const srv = app.listen(port, host, () => resolve(srv));
     srv.on('error', reject);
   });
 
   const address = server.address();
-  const actualPort =
-    address && typeof address === 'object' ? address.port : port;
+  const actualPort = address && typeof address === 'object' ? address.port : port;
 
   return {
     port: actualPort,
     server,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      closeAllSseClients();
+      await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
-      }),
+      });
+      closeDb();
+    },
   };
-}
-
-if (process.env.POS_ELECTRON !== '1') {
-  startPosServer({
-    port: Number(process.env.PORT) || 3001,
-    host: process.env.HOST || '0.0.0.0',
-  }).then(({ port }) => {
-    console.log(`[Tạp Hóa POS] API server đang chạy tại http://localhost:${port}`);
-  });
 }

@@ -1,0 +1,15 @@
+services:
+  pos-server:
+    build: .
+    container_name: tap-hoa-pos-server
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      POS_DATA_DIR: "/data"
+      PORT: "3001"
+      HOST: "0.0.0.0"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
