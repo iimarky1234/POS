@@ -229,18 +229,20 @@ export function InventoryPage({
   return (
     <div className="space-y-4">
       {/* Summary / Quick Filter Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => setTab('all')}
-          className={`pos-card rounded-xl p-3.5 text-left transition border-l-4 ${
+          className={`pos-card min-w-0 rounded-xl border-l-4 p-2.5 text-left transition sm:p-4 ${
             tab === 'all'
               ? 'border-blue-500 border-l-blue-600 bg-blue-50/40'
               : 'border-slate-200 border-l-blue-500 hover:border-blue-300'
           }`}
         >
-          <div className="text-xs font-bold uppercase text-slate-500">Tổng mặt hàng</div>
-          <div className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+          <div className="text-[0.6875rem] font-bold uppercase leading-tight text-slate-500 sm:text-xs">
+            Tổng mặt hàng
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-slate-900 tabular-nums sm:text-2xl">
             {products.length}
           </div>
         </button>
@@ -248,17 +250,17 @@ export function InventoryPage({
         <button
           type="button"
           onClick={() => setTab('expiring')}
-          className={`pos-card rounded-xl p-3.5 text-left transition border-l-4 ${
+          className={`pos-card min-w-0 rounded-xl border-l-4 p-2.5 text-left transition sm:p-4 ${
             tab === 'expiring'
               ? 'border-rose-400 border-l-rose-600 bg-rose-50/50'
               : 'border-slate-200 border-l-rose-500 hover:border-rose-300'
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold uppercase text-rose-700">
-            <span>Sắp hết hạn ≤30n</span>
-            <AlertTriangle className="h-4 w-4 text-rose-600" />
+          <div className="flex items-center justify-between gap-1 text-[0.6875rem] font-bold uppercase leading-tight text-rose-700 sm:text-xs">
+            <span className="truncate">Sắp hết hạn ≤30n</span>
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600 sm:h-4 sm:w-4" />
           </div>
-          <div className="mt-1 text-2xl font-extrabold text-rose-700 tabular-nums">
+          <div className="mt-1 text-xl font-extrabold text-rose-700 tabular-nums sm:text-2xl">
             {expiringCount}
           </div>
         </button>
@@ -266,14 +268,16 @@ export function InventoryPage({
         <button
           type="button"
           onClick={() => setTab('low')}
-          className={`pos-card rounded-xl p-3.5 text-left transition border-l-4 ${
+          className={`pos-card min-w-0 rounded-xl border-l-4 p-2.5 text-left transition sm:p-4 ${
             tab === 'low'
               ? 'border-amber-400 border-l-amber-600 bg-amber-50/50'
               : 'border-slate-200 border-l-amber-500 hover:border-amber-300'
           }`}
         >
-          <div className="text-xs font-bold uppercase text-amber-800">Sắp hết / Âm kho</div>
-          <div className="mt-1 text-2xl font-extrabold text-amber-800 tabular-nums">
+          <div className="truncate text-[0.6875rem] font-bold uppercase leading-tight text-amber-800 sm:text-xs">
+            Sắp hết / Âm kho
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-amber-800 tabular-nums sm:text-2xl">
             {lowStockCount}
           </div>
         </button>
@@ -281,28 +285,28 @@ export function InventoryPage({
         <button
           type="button"
           onClick={() => setTab('logs')}
-          className={`pos-card rounded-xl p-3.5 text-left transition border-l-4 ${
+          className={`pos-card min-w-0 rounded-xl border-l-4 p-2.5 text-left transition sm:p-4 ${
             tab === 'logs'
               ? 'border-blue-500 border-l-slate-900 bg-slate-100'
               : 'border-slate-200 border-l-slate-400 hover:border-slate-300'
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold uppercase text-slate-600">
-            <span>Nhật ký kho</span>
-            <History className="h-4 w-4 text-slate-500" />
+          <div className="flex items-center justify-between gap-1 text-[0.6875rem] font-bold uppercase leading-tight text-slate-600 sm:text-xs">
+            <span className="truncate">Nhật ký kho</span>
+            <History className="h-3.5 w-3.5 shrink-0 text-slate-500 sm:h-4 sm:w-4" />
           </div>
-          <div className="mt-1 text-sm font-extrabold text-slate-800">
-            Xem lịch sử nhập/xuất →
+          <div className="mt-1 text-xs font-extrabold text-slate-800 sm:text-sm">
+            Lịch sử nhập/xuất →
           </div>
         </button>
       </div>
 
       {/* Header & Actions */}
-      <div className="pos-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="pos-card flex flex-col gap-2.5 rounded-2xl p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:p-3.5">
+        <div className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:pb-0">
           <button
             onClick={() => setTab('all')}
-            className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+            className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-extrabold transition sm:px-3.5 sm:py-2 ${
               tab === 'all'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -312,94 +316,103 @@ export function InventoryPage({
           </button>
           <button
             onClick={() => setTab('expiring')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-extrabold transition sm:gap-1.5 sm:px-3.5 sm:py-2 ${
               tab === 'expiring'
                 ? 'bg-rose-600 text-white shadow-xs'
-                : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
+                : 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
             }`}
           >
-            <AlertTriangle className="h-3.5 w-3.5" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             Sắp hết hạn ({expiringCount})
           </button>
           <button
             onClick={() => setTab('low')}
-            className={`rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+            className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-extrabold transition sm:px-3.5 sm:py-2 ${
               tab === 'low'
                 ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                : 'border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
             }`}
           >
             Sắp hết / Âm ({lowStockCount})
           </button>
           <button
             onClick={() => setTab('logs')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-extrabold transition sm:gap-1.5 sm:px-3.5 sm:py-2 ${
               tab === 'logs'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            <History className="h-3.5 w-3.5" />
+            <History className="h-3.5 w-3.5 shrink-0" />
             Lịch sử kho
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowCategoriesModal(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
-          >
-            <Tag className="h-4 w-4 text-blue-600" />
-            Danh mục
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowImportModal(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
-          >
-            <Upload className="h-4 w-4 text-blue-600" />
-            Nhập CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void api.downloadExport('products').catch((err) => {
-                onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
-              });
-            }}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
-          >
-            <Download className="h-4 w-4" />
-            Xuất CSV (Excel)
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowBulkAdd(true)}
-            title="Bảng nhập nhanh nhiều sản phẩm (Phím tắt: Shift+F4)"
-            className="flex items-center gap-1.5 rounded-xl border border-blue-600 bg-blue-50/50 px-3.5 py-2 text-xs font-extrabold text-blue-700 hover:bg-blue-100 transition"
-          >
-            <ListPlus className="h-4 w-4" />
-            Thêm nhiều SP (Shift+F4)
-          </button>
-          <button
-            onClick={() => {
-              setCloneSource(null);
-              setEditingProduct('new');
-            }}
-            title="Thêm sản phẩm mới (Phím tắt: F4)"
-            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-blue-700 transition"
-          >
-            <Plus className="h-4 w-4" />
-            Thêm sản phẩm (F4)
-          </button>
+        <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+          <div className="grid grid-cols-2 gap-1.5 sm:contents">
+            <button
+              onClick={() => {
+                setCloneSource(null);
+                setEditingProduct('new');
+              }}
+              title="Thêm sản phẩm mới (Phím tắt: F4)"
+              className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-blue-700 sm:order-5 sm:px-4"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">Thêm SP</span>
+              <span className="hidden sm:inline">Thêm sản phẩm (F4)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBulkAdd(true)}
+              title="Bảng nhập nhanh nhiều sản phẩm (Phím tắt: Shift+F4)"
+              className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-600 bg-blue-50/50 px-3 py-2 text-xs font-extrabold text-blue-700 transition hover:bg-blue-100 sm:order-4 sm:px-3.5"
+            >
+              <ListPlus className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">Thêm nhiều</span>
+              <span className="hidden sm:inline">Thêm nhiều SP (Shift+F4)</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 sm:contents">
+            <button
+              type="button"
+              onClick={() => setShowCategoriesModal(true)}
+              className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 sm:order-1 sm:gap-1.5 sm:px-3.5 sm:py-2"
+            >
+              <Tag className="h-3.5 w-3.5 shrink-0 text-blue-600 sm:h-4 sm:w-4" />
+              Danh mục
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 sm:order-2 sm:gap-1.5 sm:px-3.5 sm:py-2"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0 text-blue-600 sm:h-4 sm:w-4" />
+              Nhập CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void api.downloadExport('products').catch((err) => {
+                  onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
+                });
+              }}
+              className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-2 py-1.5 text-xs font-extrabold text-slate-700 transition hover:bg-slate-100 sm:order-3 sm:gap-1.5 sm:px-3.5 sm:py-2"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">Xuất CSV</span>
+              <span className="hidden sm:inline">Xuất CSV (Excel)</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {tab === 'logs' ? (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-            <h3 className="text-base font-bold text-slate-900">Nhật ký nhập / xuất / kiểm kho</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3 sm:px-5 sm:py-3.5">
+            <h3 className="text-sm font-bold text-slate-900 sm:text-base">
+              Nhật ký nhập / xuất / kiểm kho
+            </h3>
             <button
               type="button"
               onClick={() => {
@@ -407,7 +420,7 @@ export function InventoryPage({
                   onToast?.(err instanceof Error ? err.message : 'Không thể xuất file CSV.');
                 });
               }}
-              className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-bold text-emerald-700 hover:underline"
             >
               <Download className="h-4 w-4" />
               Xuất file lịch sử CSV
@@ -600,7 +613,273 @@ export function InventoryPage({
           )}
 
           <div className="pos-card overflow-hidden rounded-2xl">
-            <div className="pos-scroll overflow-x-auto">
+            {/* Mobile Product Card List */}
+            <div className="space-y-2.5 p-2.5 md:hidden">
+              {filteredProducts.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
+                  Không tìm thấy sản phẩm phù hợp.
+                </div>
+              ) : (
+                filteredProducts.map((p) => {
+                  const expDays = daysUntilExpiry(p.nearest_expiry_date);
+                  const isExpiring = expDays !== null && expDays <= 30;
+                  const isLow = p.current_stock <= p.min_stock;
+                  const isExpanded = expandedId === p.id;
+                  const isSelected = selectedIds.has(p.id);
+                  const imgSrc = resolveAssetUrl(p.image_url);
+                  const locs = productLocations?.[p.id] || [];
+
+                  return (
+                    <div
+                      key={p.id}
+                      className={`rounded-xl border p-2.5 transition ${
+                        isSelected
+                          ? 'border-blue-400 bg-blue-50/70'
+                          : isExpiring
+                            ? 'border-rose-200 bg-rose-50/50'
+                            : isLow
+                              ? 'border-amber-200 bg-amber-50/50'
+                              : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      {/* Top row */}
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Chọn ${p.name}`}
+                          checked={isSelected}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              if (checked) next.add(p.id);
+                              else next.delete(p.id);
+                              return next;
+                            });
+                          }}
+                          className="mt-3 h-4 w-4 shrink-0 cursor-pointer rounded accent-blue-600"
+                        />
+
+                        {imgSrc ? (
+                          <img
+                            src={imgSrc}
+                            alt={p.name}
+                            loading="lazy"
+                            className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300">
+                            <ImageIcon className="h-5 w-5" />
+                          </div>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 font-extrabold text-sm leading-snug text-slate-900 line-clamp-2">
+                              {p.name}
+                            </div>
+                            <div className="shrink-0 whitespace-nowrap text-right">
+                              <div className="text-sm font-extrabold text-blue-600 tabular-nums">
+                                {formatVND(p.sell_price)}
+                              </div>
+                              <div className="text-[0.625rem] font-semibold text-slate-500">
+                                /{p.base_unit}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            <span className="text-[0.6875rem] font-semibold text-slate-500">
+                              {p.sku}
+                            </span>
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[0.625rem] font-bold text-slate-600">
+                              {p.category}
+                            </span>
+                            {locs.map((loc, idx) => (
+                              <button
+                                key={`${loc.blockId}-${loc.tier}-${idx}`}
+                                type="button"
+                                onClick={() => onFindOnMap?.(p.id)}
+                                title={`Xem trên sơ đồ: ${loc.blockName} • Tầng ${loc.tier}`}
+                                className="inline-flex items-center gap-0.5 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[0.625rem] font-extrabold text-blue-700"
+                              >
+                                <MapPin className="h-2.5 w-2.5" />
+                                {loc.blockCode} • T{loc.tier}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Middle row: meta chips */}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600 whitespace-nowrap tabular-nums">
+                          Giá vốn: {formatVND(p.cost_price)}
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[0.6875rem] font-extrabold whitespace-nowrap tabular-nums ${
+                            p.current_stock <= 0
+                              ? 'bg-rose-100 text-rose-800'
+                              : isLow
+                                ? 'bg-amber-200 text-amber-900'
+                                : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          Tồn: {formatQty(p.current_stock)} {p.base_unit}
+                        </span>
+                        {p.nearest_expiry_date && (
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[0.6875rem] font-bold whitespace-nowrap ${
+                              isExpiring
+                                ? 'bg-rose-200 text-rose-900'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            HSD: {formatDateVN(p.nearest_expiry_date)}
+                            {expDays !== null && expDays <= 30 && (
+                              <span className="ml-1">
+                                ({expDays <= 0 ? 'hết hạn' : `còn ${expDays}n`})
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        {p.batches.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(isExpanded ? null : p.id)}
+                            className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[0.6875rem] font-bold text-slate-700"
+                          >
+                            {isExpanded ? (
+                              <ChevronUp className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                            {p.batches.length} lô
+                          </button>
+                        )}
+                      </div>
+
+                      {isExpanded && (
+                        <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2">
+                          {p.units.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="text-[0.625rem] font-bold uppercase text-slate-500">
+                                Đơn vị quy đổi
+                              </div>
+                              {p.units.map((u) => (
+                                <div
+                                  key={u.id}
+                                  className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2 py-1 text-[0.6875rem]"
+                                >
+                                  <span className="font-bold text-slate-800">
+                                    1 {u.unit_name} = {u.conversion_rate} {p.base_unit}
+                                  </span>
+                                  <span className="shrink-0 whitespace-nowrap font-extrabold text-emerald-700 tabular-nums">
+                                    {formatVND(u.sell_price)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="space-y-1">
+                            <div className="text-[0.625rem] font-bold uppercase text-slate-500">
+                              Các lô còn tồn (FEFO)
+                            </div>
+                            {p.batches.map((b) => (
+                              <div
+                                key={b.id}
+                                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2 py-1 text-[0.6875rem]"
+                              >
+                                <div className="min-w-0 truncate">
+                                  <span className="font-bold text-slate-800">{b.batch_code}</span>
+                                  <span className="ml-1.5 text-slate-500">
+                                    {b.expiry_date ? formatDateVN(b.expiry_date) : 'Không HSD'}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 whitespace-nowrap font-bold text-slate-900 tabular-nums">
+                                  Còn {formatQty(b.remaining_qty)} {p.base_unit}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Bottom row: actions */}
+                      <div className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setStockInTarget(p)}
+                          className="flex min-h-9 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-emerald-100 px-2 text-xs font-extrabold text-emerald-800 active:bg-emerald-200"
+                        >
+                          <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" />
+                          Nhập
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdjustTarget(p)}
+                          className="flex min-h-9 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-amber-100 px-2 text-xs font-extrabold text-amber-900 active:bg-amber-200"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                          Kiểm
+                        </button>
+                        {onFindOnMap && (
+                          <button
+                            type="button"
+                            onClick={() => onFindOnMap(p.id)}
+                            title="Sơ đồ"
+                            aria-label={`Tìm ${p.name} trên sơ đồ`}
+                            className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 active:bg-blue-100"
+                          >
+                            <MapPin className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCloneSource(p);
+                            setEditingProduct('new');
+                          }}
+                          title="Nhân bản"
+                          aria-label={`Nhân bản ${p.name}`}
+                          className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 active:bg-blue-100"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCloneSource(null);
+                            setEditingProduct(p);
+                          }}
+                          title="Sửa"
+                          aria-label={`Sửa ${p.name}`}
+                          className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700 active:bg-slate-200"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Xóa sản phẩm "${p.name}"?`)) {
+                              onDeleteProduct(p.id);
+                            }
+                          }}
+                          title="Xóa"
+                          aria-label={`Xóa ${p.name}`}
+                          className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-rose-600 active:bg-rose-100"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="pos-scroll hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
                   <tr>
@@ -1048,9 +1327,9 @@ function ManageCategoriesModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
-      <div className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-4">
+      <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
               <Tag className="h-5 w-5" />
@@ -1071,7 +1350,7 @@ function ManageCategoriesModal({
           </button>
         </div>
 
-        <form onSubmit={handleAdd} className="border-b border-slate-200 bg-slate-50/70 p-4 space-y-2">
+        <form onSubmit={handleAdd} className="space-y-2 border-b border-slate-200 bg-slate-50/70 p-3 sm:p-4">
           <div className="flex gap-2">
             <input
               type="text"
@@ -1150,7 +1429,7 @@ function ManageCategoriesModal({
           })}
         </div>
 
-        <div className="flex justify-end border-t border-slate-200 px-6 py-3">
+        <div className="flex justify-end border-t border-slate-200 px-4 py-3 sm:px-6">
           <button
             type="button"
             onClick={onClose}
@@ -1409,9 +1688,9 @@ function ProductFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-4">
+      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
               <PackagePlus className="h-5 w-5" />
@@ -1425,7 +1704,7 @@ function ProductFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-3 sm:space-y-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
             <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
               {previewImageSrc ? (
@@ -1505,13 +1784,13 @@ function ProductFormModal({
                     }
                   }}
                   placeholder="Quét mã vạch (VD: 8934563138165) hoặc để trống nếu bán lẻ"
-                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:border-emerald-600 focus:outline-none sm:px-3.5"
                 />
                 <button
                   type="button"
                   onClick={() => void handleLookupBarcode()}
                   disabled={!barcode.trim() || lookingUp}
-                  className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 sm:px-3.5"
                 >
                   {lookingUp ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1835,7 +2114,7 @@ function ProductFormModal({
             </div>
 
             {units.map((u, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+              <div key={idx} className="grid grid-cols-12 gap-1.5 sm:gap-2 items-center">
                 <input
                   type="text"
                   placeholder="Tên (Lốc 6)"
@@ -1845,7 +2124,7 @@ function ProductFormModal({
                       prev.map((x, i) => (i === idx ? { ...x, unit_name: e.target.value } : x))
                     )
                   }
-                  className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+                  className="col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold sm:col-span-3"
                 />
                 <input
                   type="number"
@@ -1859,7 +2138,7 @@ function ProductFormModal({
                       )
                     )
                   }
-                  className="col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold"
+                  className="col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold sm:col-span-2"
                 />
                 <VndInput
                   placeholder="Giá bán"
@@ -1869,7 +2148,7 @@ function ProductFormModal({
                       prev.map((x, i) => (i === idx ? { ...x, sell_price: val } : x))
                     )
                   }
-                  wrapperClassName="col-span-3"
+                  wrapperClassName="col-span-5 sm:col-span-3"
                   className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-emerald-700 focus:border-emerald-600 focus:outline-none"
                 />
                 <input
@@ -1881,7 +2160,7 @@ function ProductFormModal({
                       prev.map((x, i) => (i === idx ? { ...x, barcode: e.target.value } : x))
                     )
                   }
-                  className="col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  className="col-span-6 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-3"
                 />
                 <button
                   type="button"
@@ -1964,8 +2243,8 @@ function StockInModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-4">
+      <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:p-5">
         <div className="mb-4 flex items-start justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900">Nhập hàng vào kho</h3>
@@ -2099,8 +2378,8 @@ function StockAdjustModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-4">
+      <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:p-5">
         <div className="mb-4 flex items-start justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900">Kiểm kho &amp; Điều chỉnh</h3>

@@ -146,6 +146,7 @@ export function PosPage({
   const [activeCartId, setActiveCartId] = useState<string>(initialCartState.activeCartId);
   const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autoScanTimerRef = useRef<number | null>(null);
@@ -443,6 +444,7 @@ export function PosPage({
   }, [subtotal, activeCart.discountType, activeCart.discountValue]);
 
   const total = Math.max(0, subtotal - discountAmount);
+  const totalItemsCount = activeCart.items.length;
 
   // Track base quantity requested in cart per product for oversell warning badge
   const cartBaseQtyByProduct = useMemo(() => {
@@ -461,25 +463,274 @@ export function PosPage({
       ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2'
       : uiScale === 'small'
         ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4'
-        : 'grid grid-cols-2 gap-3 sm:grid-cols-3';
+        : 'grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3';
+
+  const renderCartContent = (showHeader: boolean) => (
+    <>
+      {showHeader && (
+        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <ShoppingCart className="h-4.5 w-4.5" />
+            </div>
+            <h2 className="text-lg font-extrabold text-slate-900">Giỏ hàng</h2>
+            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-extrabold text-blue-700 border border-blue-100">
+              {totalItemsCount} món
+            </span>
+          </div>
+
+          {activeCart.items.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
+                  updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
+                }
+              }}
+              className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Xóa giỏ
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="no-scrollbar flex items-center gap-2 border-b border-slate-200 bg-slate-50/90 px-3 sm:px-4 py-2 sm:py-2.5 overflow-x-auto">
+        {carts.map((c) => {
+          const isActive = c.id === activeCart.id;
+          return (
+            <div
+              key={c.id}
+              onClick={() => setActiveCartId(c.id)}
+              className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
+                isActive
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <span>
+                {c.label} {c.items.length > 0 ? `(${c.items.length})` : ''}
+              </span>
+              {carts.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeHeldCart(c.id);
+                  }}
+                  className={`rounded-full px-1 text-sm ${
+                    isActive ? 'hover:bg-blue-700' : 'hover:bg-slate-200'
+                  }`}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={addHeldCart}
+          className="shrink-0 rounded-xl border border-dashed border-slate-300 bg-white/70 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-400 hover:bg-white hover:text-blue-700 transition"
+        >
+          + Đơn chờ
+        </button>
+      </div>
+
+      <div className="pos-scroll flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-2.5 bg-slate-50/40">
+        {activeCart.items.length === 0 ? (
+          <div className="flex h-48 flex-col items-center justify-center text-slate-400">
+            <div className="mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+              <ShoppingCart className="h-6 w-6" />
+            </div>
+            <p className="text-sm font-bold text-slate-600">Giỏ hàng đang trống</p>
+            <p className="text-xs text-slate-400">Quét mã vạch hoặc chạm vào sản phẩm để thêm</p>
+          </div>
+        ) : (
+          activeCart.items.map((item) => {
+            const product = products.find((p) => p.id === item.product_id);
+            const totalRequestedBase = cartBaseQtyByProduct.get(item.product_id) || 0;
+            const isOverStock = product ? totalRequestedBase > product.current_stock : false;
+            const unitOptions = product
+              ? [
+                  { unit_name: product.base_unit, sell_price: product.sell_price },
+                  ...product.units.map((u) => ({
+                    unit_name: u.unit_name,
+                    sell_price: u.sell_price,
+                  })),
+                ]
+              : [{ unit_name: item.unit_name, sell_price: item.unit_price }];
+
+            return (
+              <div
+                key={item.key}
+                className="rounded-xl border border-slate-200 bg-white p-3 sm:p-3.5 shadow-2xs hover:border-slate-300 transition"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-base font-bold text-slate-900">{item.product_name}</div>
+                    {isOverStock && product && (
+                      <div className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 border border-orange-200">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Vượt tồn kho ({formatQty(product.current_stock)} {product.base_unit}) — Bán âm kho
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updateItemQty(item.key, 0)}
+                    title="Xóa khỏi giỏ"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                  >
+                    <Trash2 className="h-4.5 w-4.5" />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={item.unit_name}
+                      onChange={(e) => changeItemUnit(item.key, e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-sm font-bold text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    >
+                      {unitOptions.map((u) => (
+                        <option key={u.unit_name} value={u.unit_name}>
+                          {u.unit_name} ({formatVND(u.sell_price)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(item.key, item.quantity - 1)}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <CartQtyInput
+                      quantity={item.quantity}
+                      allowDecimal={item.allow_decimal}
+                      onCommit={(nextQty) => updateItemQty(item.key, nextQty)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(item.key, item.quantity + 1)}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="min-w-[5.5rem] whitespace-nowrap text-right text-base font-extrabold text-blue-700 tabular-nums">
+                    {formatVND(roundVND(item.quantity * item.unit_price))}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="border-t border-slate-200 bg-white p-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] lg:p-4 space-y-2.5 shadow-[0_-4px_12px_rgba(15,23,42,0.03)]">
+        {discountAmount > 0 && (
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+            <span>Tạm tính:</span>
+            <span className="whitespace-nowrap tabular-nums">{formatVND(subtotal)}</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className="font-semibold text-slate-600">Giảm giá:</span>
+          <div className="flex items-center gap-1.5">
+            <div className="flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveCart((c) => ({ ...c, discountType: 'amount', discountValue: 0 }))
+                }
+                className={`rounded-md px-2 py-1 transition ${
+                  activeCart.discountType === 'amount'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ₫
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveCart((c) => ({ ...c, discountType: 'percent', discountValue: 0 }))
+                }
+                className={`rounded-md px-2 py-1 transition ${
+                  activeCart.discountType === 'percent'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                %
+              </button>
+            </div>
+            <input
+              type="number"
+              min="0"
+              step={activeCart.discountType === 'amount' ? '1000' : '1'}
+              value={activeCart.discountValue || ''}
+              placeholder="0"
+              onChange={(e) =>
+                updateActiveCart((c) => ({
+                  ...c,
+                  discountValue: Math.max(0, Number(e.target.value) || 0),
+                }))
+              }
+              className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right text-sm font-bold tabular-nums focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-baseline justify-between border-t border-slate-100 pt-2">
+          <span className="text-lg font-bold text-slate-700">Tổng cộng:</span>
+          <span className="whitespace-nowrap text-2xl sm:text-3xl font-extrabold text-emerald-700 tabular-nums">
+            {formatVND(total)}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          disabled={activeCart.items.length === 0}
+          onClick={() => {
+            setMobileCartOpen(false);
+            setShowCheckout(true);
+          }}
+          className="w-full rounded-xl bg-emerald-600 py-3.5 text-lg sm:text-xl font-extrabold text-white shadow-md transition hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
+        >
+          THANH TOÁN (F9)
+        </button>
+      </div>
+    </>
+  );
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-4.75rem)]">
+    <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-12 lg:h-[calc(100vh-4.75rem)]">
       {/* Left: Search + Categories + Product Grid */}
-      <div className="flex flex-col gap-3 lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+      <div className="flex min-w-0 flex-col gap-2.5 sm:gap-3 lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
         {/* Barcode / Search Input */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3.5 sm:left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
           <input
             ref={searchInputRef}
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Quét mã vạch hoặc gõ tên hàng không dấu (VD: mi tom, gao, coca)... [F2]"
-            className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-12 pr-36 text-base font-semibold text-slate-900 shadow-xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+            placeholder="Quét mã vạch hoặc tìm tên hàng... [F2]"
+            className={`w-full rounded-xl border border-slate-300 bg-white py-2.5 sm:py-3 pl-10 sm:pl-12 ${
+              search ? 'pr-20 sm:pr-36' : 'pr-14 sm:pr-36'
+            } text-sm sm:text-base font-semibold text-slate-900 shadow-xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15`}
           />
-          <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+          <div className="absolute right-2 sm:right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:gap-1.5">
             {search && (
               <button
                 type="button"
@@ -495,16 +746,16 @@ export function PosPage({
             )}
             <div
               title="Tự động thêm vào giỏ khi quét hoặc gõ đúng mã vạch"
-              className="flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700"
+              className="flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-2 py-1 sm:px-2.5 text-xs font-bold text-blue-700"
             >
               <Barcode className="h-4 w-4 text-blue-600" />
-              <span>Tự động quét</span>
+              <span className="hidden sm:inline">Tự động quét</span>
             </div>
           </div>
         </div>
 
         {/* Category Filter Pills */}
-        <div className="pos-scroll flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-1">
           <button
             onClick={() => setCategoryFilter('ALL')}
             className={`shrink-0 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
@@ -571,7 +822,7 @@ export function PosPage({
                         addToCart(p, p.base_unit, 1);
                       }
                     }}
-                    className={`group flex min-h-[8.5rem] cursor-pointer flex-col justify-between rounded-xl border border-l-4 bg-white p-3.5 shadow-xs transition hover:border-blue-400 hover:shadow-md active:scale-[0.98] ${
+                    className={`group flex min-h-[8.5rem] min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-l-4 bg-white p-3 sm:p-3.5 shadow-xs transition hover:border-blue-400 hover:shadow-md active:scale-[0.98] ${
                       isExpiring
                         ? 'border-slate-200 border-l-rose-500'
                         : isNegative
@@ -635,8 +886,8 @@ export function PosPage({
                     </div>
 
                     <div className="mt-2.5 flex items-end justify-between gap-1">
-                      <div>
-                        <div className="text-base font-extrabold text-blue-700 tabular-nums">
+                      <div className="min-w-0">
+                        <div className="whitespace-nowrap text-base font-extrabold text-blue-700 tabular-nums">
                           {formatVND(p.sell_price)}
                         </div>
                         <div className="text-[0.6875rem] font-medium text-slate-500">
@@ -653,7 +904,7 @@ export function PosPage({
                             setQuickProduct(p);
                           }}
                           title="Nhập số lẻ hoặc bán theo tiền"
-                          className="flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                          className="flex min-h-[44px] sm:min-h-0 shrink-0 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
                         >
                           <Scale className="h-3.5 w-3.5" />
                           Lẻ/Tiền
@@ -668,250 +919,111 @@ export function PosPage({
         </div>
       </div>
 
-      {/* Right: Held Orders + Active Cart + Checkout */}
-      <div className="pos-card flex min-h-[520px] flex-col rounded-2xl lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
-        {/* Giỏ hàng Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-              <ShoppingCart className="h-4.5 w-4.5" />
-            </div>
-            <h2 className="text-lg font-extrabold text-slate-900">Giỏ hàng</h2>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-extrabold text-blue-700 border border-blue-100">
-              {activeCart.items.length} món
-            </span>
-          </div>
+      {/* Desktop Right Column: Held Orders + Active Cart + Checkout */}
+      <div className="pos-card hidden lg:flex min-h-[520px] flex-col rounded-2xl lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+        {renderCartContent(true)}
+      </div>
 
-          {activeCart.items.length > 0 && (
+      {/* Mobile Sticky Floating Bottom Cart Bar */}
+      <div className="lg:hidden fixed inset-x-2.5 bottom-[calc(58px+env(safe-area-inset-bottom))] z-30">
+        {activeCart.items.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setMobileCartOpen(true)}
+            className="flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900 px-3 py-2.5 text-left text-white shadow-xl active:scale-[0.99] transition"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                <ShoppingCart className="h-4 w-4" />
+                <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-extrabold text-slate-950 tabular-nums">
+                  {totalItemsCount}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[11px] font-semibold text-slate-300">
+                  {activeCart.label} • {totalItemsCount} món
+                </div>
+                <div className="whitespace-nowrap text-base font-extrabold leading-tight text-white tabular-nums">
+                  {formatVND(total)}
+                </div>
+              </div>
+            </div>
+            <span className="shrink-0 whitespace-nowrap rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs">
+              Xem giỏ / Thanh toán
+            </span>
+          </button>
+        ) : (
+          <div className="flex w-full items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-2 backdrop-blur-md shadow-lg">
+            <div className="flex min-w-0 items-center gap-2 text-slate-600">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                <ShoppingCart className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-slate-700">
+                  {activeCart.label} • Chưa có món
+                </div>
+                <div className="truncate text-[10px] font-medium text-slate-400">
+                  Chạm SP để thêm
+                </div>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => {
-                if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
-                  updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
-                }
-              }}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition"
+              onClick={() => setMobileCartOpen(true)}
+              className="shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-200 active:scale-[0.98] transition"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              Xóa giỏ
+              Mở giỏ{carts.length > 1 ? ` (${carts.length})` : ''}
             </button>
-          )}
-        </div>
-
-        {/* Order Tabs */}
-        <div className="pos-scroll flex items-center gap-2 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 overflow-x-auto">
-          {carts.map((c) => {
-            const isActive = c.id === activeCart.id;
-            return (
-              <div
-                key={c.id}
-                onClick={() => setActiveCartId(c.id)}
-                className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:border-slate-300 hover:bg-slate-50'
-                }`}
-              >
-                <span>
-                  {c.label} {c.items.length > 0 ? `(${c.items.length})` : ''}
-                </span>
-                {carts.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeHeldCart(c.id);
-                    }}
-                    className={`rounded-full px-1 text-sm ${
-                      isActive ? 'hover:bg-blue-700' : 'hover:bg-slate-200'
-                    }`}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            onClick={addHeldCart}
-            className="shrink-0 rounded-xl border border-dashed border-slate-300 bg-white/70 px-3 py-1.5 text-xs font-bold text-slate-600 hover:border-blue-400 hover:bg-white hover:text-blue-700 transition"
-          >
-            + Đơn chờ
-          </button>
-        </div>
-
-        {/* Cart Items */}
-        <div className="pos-scroll flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/40">
-          {activeCart.items.length === 0 ? (
-            <div className="flex h-48 flex-col items-center justify-center text-slate-400">
-              <div className="mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                <ShoppingCart className="h-6 w-6" />
-              </div>
-              <p className="text-sm font-bold text-slate-600">Giỏ hàng đang trống</p>
-              <p className="text-xs text-slate-400">Quét mã vạch hoặc bấm vào sản phẩm bên trái</p>
-            </div>
-          ) : (
-            activeCart.items.map((item) => {
-              const product = products.find((p) => p.id === item.product_id);
-              const totalRequestedBase = cartBaseQtyByProduct.get(item.product_id) || 0;
-              const isOverStock = product ? totalRequestedBase > product.current_stock : false;
-              const unitOptions = product
-                ? [
-                    { unit_name: product.base_unit, sell_price: product.sell_price },
-                    ...product.units.map((u) => ({
-                      unit_name: u.unit_name,
-                      sell_price: u.sell_price,
-                    })),
-                  ]
-                : [{ unit_name: item.unit_name, sell_price: item.unit_price }];
-
-              return (
-                <div
-                  key={item.key}
-                  className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs hover:border-slate-300 transition"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="text-base font-bold text-slate-900">{item.product_name}</div>
-                      {isOverStock && product && (
-                        <div className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 border border-orange-200">
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          Vượt tồn kho ({formatQty(product.current_stock)} {product.base_unit}) — Bán âm kho
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updateItemQty(item.key, 0)}
-                      title="Xóa khỏi giỏ"
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
-                    >
-                      <Trash2 className="h-4.5 w-4.5" />
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={item.unit_name}
-                        onChange={(e) => changeItemUnit(item.key, e.target.value)}
-                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-sm font-bold text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
-                      >
-                        {unitOptions.map((u) => (
-                          <option key={u.unit_name} value={u.unit_name}>
-                            {u.unit_name} ({formatVND(u.sell_price)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => updateItemQty(item.key, item.quantity - 1)}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <CartQtyInput
-                        quantity={item.quantity}
-                        allowDecimal={item.allow_decimal}
-                        onCommit={(nextQty) => updateItemQty(item.key, nextQty)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => updateItemQty(item.key, item.quantity + 1)}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="min-w-[5.5rem] text-right text-base font-extrabold text-blue-700 tabular-nums">
-                      {formatVND(roundVND(item.quantity * item.unit_price))}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Sticky Bottom Summary & Checkout Button */}
-        <div className="border-t border-slate-200 bg-white p-4 space-y-2.5 shadow-[0_-4px_12px_rgba(15,23,42,0.03)]">
-          {discountAmount > 0 && (
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-              <span>Tạm tính:</span>
-              <span className="tabular-nums">{formatVND(subtotal)}</span>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="font-semibold text-slate-600">Giảm giá:</span>
-            <div className="flex items-center gap-1.5">
-              <div className="flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveCart((c) => ({ ...c, discountType: 'amount', discountValue: 0 }))
-                  }
-                  className={`rounded-md px-2 py-1 transition ${
-                    activeCart.discountType === 'amount'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  ₫
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveCart((c) => ({ ...c, discountType: 'percent', discountValue: 0 }))
-                  }
-                  className={`rounded-md px-2 py-1 transition ${
-                    activeCart.discountType === 'percent'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  %
-                </button>
-              </div>
-              <input
-                type="number"
-                min="0"
-                step={activeCart.discountType === 'amount' ? '1000' : '1'}
-                value={activeCart.discountValue || ''}
-                placeholder="0"
-                onChange={(e) =>
-                  updateActiveCart((c) => ({
-                    ...c,
-                    discountValue: Math.max(0, Number(e.target.value) || 0),
-                  }))
-                }
-                className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-right text-sm font-bold tabular-nums focus:border-blue-600 focus:outline-none"
-              />
-            </div>
           </div>
-
-          <div className="flex items-baseline justify-between border-t border-slate-100 pt-2">
-            <span className="text-lg font-bold text-slate-700">Tổng cộng:</span>
-            <span className="text-3xl font-extrabold text-emerald-700 tabular-nums">
-              {formatVND(total)}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={activeCart.items.length === 0}
-            onClick={() => setShowCheckout(true)}
-            className="w-full rounded-xl bg-emerald-600 py-3.5 text-xl font-extrabold text-white shadow-md transition hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
-          >
-            THANH TOÁN (F9)
-          </button>
-        </div>
+        )}
       </div>
+
+      {/* Mobile Cart Full-Sheet Drawer */}
+      {mobileCartOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col bg-slate-50">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <ShoppingCart className="h-4 w-4" />
+              </div>
+              <h2 className="truncate text-base font-extrabold text-slate-900">
+                Giỏ hàng
+              </h2>
+              <span className="shrink-0 rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[11px] font-extrabold text-blue-700">
+                {totalItemsCount} món
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeCart.items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
+                      updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
+                    }
+                  }}
+                  aria-label="Xóa giỏ"
+                  title="Xóa giỏ"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(false)}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs active:bg-blue-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Chọn thêm
+              </button>
+            </div>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {renderCartContent(false)}
+          </div>
+        </div>
+      )}
 
       {quickProduct && (
         <QuickEntryPopover
@@ -950,6 +1062,7 @@ export function PosPage({
               discountValue: 0,
             }));
             setShowCheckout(false);
+            setMobileCartOpen(false);
             searchInputRef.current?.focus();
           }}
           onClose={() => setShowCheckout(false)}

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Loader2,
   MapPin,
+  Maximize2,
   Minus,
   Package,
   Plus,
@@ -234,7 +235,7 @@ const GRID_PRESETS = [
 ];
 
 const BASE_CELL = 36;
-const MIN_ZOOM = 0.6;
+const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 1.6;
 const ZOOM_STEP = 0.2;
 const TAP_THRESHOLD_PX = 5;
@@ -303,11 +304,36 @@ export function StoreMapPage({
 
   const [dragState, setDragState] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const highlightedCardRef = useRef<HTMLDivElement | null>(null);
   const lastHandledHighlightRef = useRef<string | null>(null);
 
   const cellPx = Math.round(BASE_CELL * zoom);
+
+  const fitToScreen = useCallback(() => {
+    const el = canvasContainerRef.current;
+    if (!el) return;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    const rawZoom = Math.min(
+      (w - 20) / (storeMap.config.cols * BASE_CELL),
+      (h - 20) / (storeMap.config.rows * BASE_CELL)
+    );
+    const nextZoom = Math.round(clamp(rawZoom, MIN_ZOOM, 1.0) * 100) / 100;
+    setZoom(nextZoom);
+  }, [storeMap.config.cols, storeMap.config.rows]);
+
+  const hasBlocks = storeMap.blocks.length > 0;
+  useEffect(() => {
+    if (!hasBlocks) return;
+    if (typeof window === 'undefined' || window.innerWidth >= 640) return;
+    const raf = window.requestAnimationFrame(() => {
+      fitToScreen();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [hasBlocks, fitToScreen]);
 
   useEffect(() => {
     setGridColsDraft(String(storeMap.config.cols));
@@ -745,12 +771,12 @@ export function StoreMapPage({
   const canvasHeight = storeMap.config.rows * cellPx;
 
   return (
-    <div className="flex h-[calc(100vh-7.75rem)] min-h-[520px] w-full flex-col gap-2.5 lg:h-[calc(100vh-5.25rem)]">
+    <div className="flex h-[calc(100dvh-7.5rem)] min-h-[420px] w-full flex-col gap-2 sm:gap-2.5 lg:h-[calc(100vh-5.25rem)]">
       {/* Top Toolbar */}
-      <div className="pos-card shrink-0 rounded-2xl p-2.5 sm:p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="pos-card shrink-0 rounded-2xl p-2 sm:p-3 space-y-2 sm:space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
           {/* Search Product on Map */}
-          <div ref={searchBoxRef} className="relative min-w-[14rem] flex-1 max-w-md">
+          <div ref={searchBoxRef} className="relative min-w-0 w-full sm:w-auto sm:min-w-[14rem] sm:flex-1 sm:max-w-md">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -832,12 +858,12 @@ export function StoreMapPage({
           </div>
 
           {/* Mode Toggle + Unplaced Button + Zoom */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5 sm:gap-2">
             <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
               <button
                 type="button"
                 onClick={() => setMode('view')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
                   mode === 'view'
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-600 hover:bg-white hover:text-slate-900'
@@ -849,7 +875,7 @@ export function StoreMapPage({
               <button
                 type="button"
                 onClick={() => setMode('edit')}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
                   mode === 'edit'
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-600 hover:bg-white hover:text-slate-900'
@@ -863,7 +889,7 @@ export function StoreMapPage({
             <button
               type="button"
               onClick={() => setUnplacedModalOpen(true)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+              className={`flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
                 totalUnplacedCount > 0
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -873,12 +899,12 @@ export function StoreMapPage({
               <span>Chưa xếp ({totalUnplacedCount})</span>
             </button>
 
-            <div className="flex items-center rounded-xl border border-slate-200 bg-white px-1 py-0.5">
+            <div className="flex items-center rounded-xl border border-slate-200 bg-white px-0.5 sm:px-1 py-0.5">
               <button
                 type="button"
                 onClick={() =>
                   setZoom((z) =>
-                    clamp(Math.round((z - ZOOM_STEP) * 10) / 10, MIN_ZOOM, MAX_ZOOM)
+                    clamp(Math.round((z - ZOOM_STEP) * 100) / 100, MIN_ZOOM, MAX_ZOOM)
                   )
                 }
                 disabled={zoom <= MIN_ZOOM}
@@ -887,14 +913,14 @@ export function StoreMapPage({
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[3rem] text-center text-xs font-extrabold text-slate-700 tabular-nums">
+              <span className="min-w-[2.75rem] sm:min-w-[3rem] text-center text-xs font-extrabold text-slate-700 tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() =>
                   setZoom((z) =>
-                    clamp(Math.round((z + ZOOM_STEP) * 10) / 10, MIN_ZOOM, MAX_ZOOM)
+                    clamp(Math.round((z + ZOOM_STEP) * 100) / 100, MIN_ZOOM, MAX_ZOOM)
                   )
                 }
                 disabled={zoom >= MAX_ZOOM}
@@ -902,6 +928,16 @@ export function StoreMapPage({
                 className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={fitToScreen}
+                title="Vừa màn hình"
+                aria-label="Vừa màn hình"
+                className="ml-0.5 flex items-center gap-1 rounded-lg border-l border-slate-200 px-2 py-1.5 text-xs font-extrabold text-slate-600 hover:bg-slate-100 hover:text-blue-700"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Vừa màn hình</span>
               </button>
             </div>
           </div>
@@ -1087,7 +1123,7 @@ export function StoreMapPage({
         </div>
       ) : (
         <div className="pos-card flex flex-1 min-h-0 w-full flex-col overflow-hidden rounded-2xl">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-1.5 sm:px-4 sm:py-2">
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
               <span>
                 Mặt bằng ({storeMap.config.cols}×{storeMap.config.rows} ô)
@@ -1121,7 +1157,8 @@ export function StoreMapPage({
           </div>
 
           <div
-            className="pos-scroll flex-1 overflow-auto bg-[#e8edf5] p-4"
+            ref={canvasContainerRef}
+            className="pos-scroll flex-1 overflow-auto bg-[#e8edf5] p-2 sm:p-4"
             onClick={() => {
               setSelectedBlockId(null);
               setOpenBlockModal(false);
@@ -1169,8 +1206,11 @@ export function StoreMapPage({
                 });
 
                 const blockImgSrc = resolveAssetUrl(block.image_url);
+                const blockPxW = drawW * cellPx;
+                const blockPxH = drawH * cellPx;
+                const isTiny = zoom < 0.6 || blockPxH < 48 || blockPxW < 64;
                 const isCompact = drawH <= 1 || drawW <= 1;
-                const showThumb = Boolean(blockImgSrc) && drawH >= 2 && drawW >= 2;
+                const showThumb = Boolean(blockImgSrc) && !isTiny && drawH >= 2 && drawW >= 2;
                 const thumbClass =
                   drawW >= 3 && zoom >= 0.8 ? 'h-10 w-10' : 'h-7 w-7';
 
@@ -1190,11 +1230,15 @@ export function StoreMapPage({
                     style={{
                       left: drawX * cellPx,
                       top: drawY * cellPx,
-                      width: drawW * cellPx,
-                      height: drawH * cellPx,
+                      width: blockPxW,
+                      height: blockPxH,
                       touchAction: mode === 'edit' ? 'none' : 'auto',
                     }}
-                    className={`group absolute flex flex-col justify-between overflow-hidden rounded-xl border-2 p-1.5 transition-shadow ${
+                    className={`group absolute flex flex-col overflow-hidden border-2 transition-shadow ${
+                      isTiny
+                        ? 'items-center justify-center rounded-lg p-0.5 text-center'
+                        : 'justify-between rounded-xl p-1.5'
+                    } ${
                       theme.bg
                     } ${theme.border} ${theme.text} ${
                       mode === 'edit' ? 'cursor-move' : 'cursor-pointer'
@@ -1206,6 +1250,24 @@ export function StoreMapPage({
                           : 'hover:shadow-md'
                     } ${isDragging ? 'opacity-90 shadow-xl z-30' : ''}`}
                   >
+                    {isTiny ? (
+                      <div className="flex flex-col items-center justify-center gap-0.5 min-w-0 max-w-full">
+                        <span
+                          className={`inline-flex max-w-full items-center gap-0.5 rounded px-1 py-0.5 text-[0.5625rem] font-extrabold leading-none ${theme.badge}`}
+                        >
+                          {block.code}
+                          {hasAlert && (
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500 ring-1 ring-white" />
+                          )}
+                        </span>
+                        {blockPlacements.length > 0 && blockPxH >= 38 && (
+                          <span className="text-[0.5625rem] font-extrabold leading-none text-slate-700">
+                            {blockPlacements.length} SP
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <>
                     <div className="flex items-start justify-between gap-1 min-w-0">
                       <div className="flex items-center gap-1 min-w-0">
                         <span
@@ -1270,6 +1332,8 @@ export function StoreMapPage({
                         {block.name}
                       </div>
                     )}
+                      </>
+                    )}
 
                     {isDragging && (
                       <div className="pointer-events-none absolute right-1 top-1 rounded bg-slate-900/90 px-1.5 py-0.5 text-[0.625rem] font-bold text-white tabular-nums">
@@ -1297,14 +1361,14 @@ export function StoreMapPage({
       {/* Floating Block Overlay Modal */}
       {openBlockModal && selectedBlock && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-5"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 backdrop-blur-[2px] p-0 sm:items-center sm:p-5"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setOpenBlockModal(false);
             }
           }}
         >
-          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl rounded-b-none border border-slate-200 bg-white shadow-2xl sm:max-h-[88vh] sm:rounded-2xl">
             <BlockOverlayModalContent
               block={selectedBlock}
               config={storeMap.config}
@@ -1450,14 +1514,14 @@ function UnplacedProductsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 backdrop-blur-[2px] p-0 sm:items-center sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl rounded-b-none border border-slate-200 bg-white shadow-2xl sm:max-h-[88vh] sm:rounded-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
           <div>
             <h3 className="text-base font-extrabold text-slate-900">

@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   Receipt,
   RefreshCw,
+  Server,
   Settings,
   ShoppingBag,
 } from 'lucide-react';
@@ -574,37 +575,38 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Slim Top Context Bar */}
           <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-            <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2 px-4 py-2 min-h-[3.5rem]">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:px-4 lg:h-14">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <div className="flex lg:hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
                   <ShoppingBag className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
-                  <h1 className="truncate text-base font-extrabold leading-tight text-slate-900">
+                  <h1 className="truncate text-sm sm:text-base font-extrabold leading-tight text-slate-900">
                     {PAGE_TITLES[activeTab]}
                   </h1>
-                  <div className="truncate text-[0.6875rem] font-semibold text-slate-500">
+                  <div className="hidden sm:block truncate text-[0.6875rem] font-semibold text-slate-500">
                     {settings.store_name} • Máy chủ: {serverHostLabel}
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
                 <button
                   type="button"
                   onClick={() => setShowServerModal(true)}
-                  title="Bấm để xem hoặc đổi máy chủ kết nối"
-                  className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-extrabold transition ${statusUi.pillClass}`}
+                  title={`Trạng thái máy chủ: ${statusUi.label} — Bấm để đổi máy chủ`}
+                  className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 sm:px-2.5 text-xs font-extrabold transition ${statusUi.pillClass}`}
                 >
                   <span className={`h-2 w-2 shrink-0 rounded-full ${statusUi.dotClass}`} />
-                  <span>{statusUi.label}</span>
+                  <Server className="h-3.5 w-3.5 sm:hidden" />
+                  <span className="hidden sm:inline">{statusUi.label}</span>
                 </button>
 
                 <div
                   role="group"
                   aria-label="Cỡ hiển thị giao diện"
                   title="Đổi kích thước chữ & nút bấm"
-                  className="flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5"
+                  className="hidden sm:flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5"
                 >
                   {(
                     [
@@ -631,62 +633,30 @@ export function App() {
                 <button
                   onClick={() => void loadAll()}
                   title="Tải lại dữ liệu từ máy chủ"
-                  className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+                  className="rounded-xl border border-slate-200 bg-white p-1.5 sm:p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
                 >
                   <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 </button>
                 <button
                   onClick={() => setShowSettings(true)}
-                  className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition"
+                  title="Cài đặt cửa hàng"
+                  className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 sm:px-3 sm:py-1.5 text-sm font-bold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition"
                 >
                   <Settings className="h-4 w-4" />
                   <span className="hidden sm:inline">Cài đặt</span>
                 </button>
               </div>
             </div>
-
-            {/* Compact Responsive Nav for < lg screens */}
-            <nav className="flex lg:hidden items-center gap-1 overflow-x-auto border-t border-slate-100 bg-slate-50 px-3 py-1.5">
-              {(
-                [
-                  { id: 'pos', label: 'Bán hàng', icon: ShoppingBag },
-                  { id: 'inventory', label: 'Kho hàng', icon: Package },
-                  { id: 'map', label: 'Sơ đồ', icon: MapIcon },
-                  { id: 'debt', label: 'Sổ nợ', icon: BookOpen },
-                  { id: 'orders', label: 'Đơn hàng', icon: Receipt },
-                  { id: 'dashboard', label: 'Báo cáo', icon: BarChart3 },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (item.id === 'inventory') setInventoryFilter('all');
-                      setActiveTab(item.id);
-                    }}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
-                      isActive
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-700 hover:bg-white'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
           </header>
 
           {/* Main Content */}
           <main
             className={
               activeTab === 'map'
-                ? 'flex w-full flex-1 flex-col overflow-hidden p-2 sm:p-3'
-                : 'mx-auto w-full max-w-[1680px] flex-1 p-4'
+                ? 'flex w-full flex-1 flex-col overflow-hidden p-1.5 pb-[4.25rem] sm:p-2.5 sm:pb-[4.5rem] lg:p-3 lg:pb-3'
+                : activeTab === 'pos'
+                  ? 'mx-auto w-full max-w-[1680px] flex-1 p-2.5 pb-36 sm:p-4 sm:pb-36 lg:p-4 lg:pb-4'
+                  : 'mx-auto w-full max-w-[1680px] flex-1 p-2.5 pb-20 sm:p-4 sm:pb-24 lg:p-4 lg:pb-4'
             }
           >
             {!hasLoadedOnce && loading && products.length === 0 ? (
@@ -846,9 +816,52 @@ export function App() {
           </main>
         </div>
 
+        {/* Mobile Fixed Bottom Tab Bar */}
+        <nav
+          aria-label="Điều hướng chính"
+          className="lg:hidden fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)]"
+        >
+          {(
+            [
+              { id: 'pos', label: 'Bán', icon: ShoppingBag },
+              { id: 'inventory', label: 'Kho', icon: Package },
+              { id: 'map', label: 'Sơ đồ', icon: MapIcon },
+              { id: 'debt', label: 'Sổ nợ', icon: BookOpen },
+              { id: 'orders', label: 'Đơn', icon: Receipt },
+              { id: 'dashboard', label: 'Báo cáo', icon: BarChart3 },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => {
+                  if (item.id === 'inventory') setInventoryFilter('all');
+                  setActiveTab(item.id);
+                }}
+                className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] leading-tight transition ${
+                  isActive ? 'text-blue-600 font-extrabold' : 'text-slate-500 font-semibold'
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute inset-x-2.5 top-0 h-0.5 rounded-b-full bg-blue-600" />
+                )}
+                <Icon className="h-5 w-5 shrink-0" />
+                <span className="truncate max-w-full">{item.label}</span>
+                {item.id === 'inventory' && alertCount > 0 && (
+                  <span className="absolute right-[calc(50%-14px)] top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
         {/* Toast */}
         {toast && (
-          <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-2xl">
+          <div className="fixed bottom-20 left-3 right-3 z-50 flex items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-2xl sm:left-auto sm:right-5 lg:bottom-5">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400" />
             <span>{toast}</span>
           </div>
