@@ -2138,6 +2138,9 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       }
 
       const unitPrice = roundVND(itemIn.unit_price ?? defaultUnitPrice);
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        throw new Error(`Đơn giá không hợp lệ cho ${product.name}.`);
+      }
       const baseQuantity = roundQty(qty * conversionRate);
       const lineTotal = roundVND(qty * unitPrice);
 

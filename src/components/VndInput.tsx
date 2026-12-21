@@ -1,6 +1,7 @@
 interface VndInputProps {
   value: number;
   onChange: (value: number) => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   placeholder?: string;
   className?: string;
   wrapperClassName?: string;
@@ -18,6 +19,7 @@ function formatWithDots(num: number): string {
 export function VndInput({
   value,
   onChange,
+  onKeyDown,
   placeholder = '0',
   className = '',
   wrapperClassName = '',
@@ -38,6 +40,7 @@ export function VndInput({
         value={display}
         placeholder={placeholder}
         onFocus={(e) => e.currentTarget.select()}
+        onKeyDown={onKeyDown}
         onChange={(e) => {
           const digits = e.target.value.replace(/[^0-9]/g, '');
           onChange(digits ? Number(digits) : 0);

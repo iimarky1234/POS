@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Check,
   MapPin,
   Minus,
+  Pencil,
   Plus,
+  RotateCcw,
   Scale,
   Search,
   ShoppingCart,
@@ -35,6 +38,7 @@ import type {
 import { resolveAssetUrl } from '../api.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
+import { VndInput } from '../components/VndInput.tsx';
 import type { ProductLocationInfo } from './StoreMapPage.tsx';
 
 export interface CartItem {
@@ -45,6 +49,7 @@ export interface CartItem {
   conversion_rate: number;
   quantity: number;
   unit_price: number;
+  original_unit_price?: number;
   allow_decimal: boolean;
 }
 
@@ -147,6 +152,8 @@ export function PosPage({
   const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [editingPriceKey, setEditingPriceKey] = useState<string | null>(null);
+  const [editingPriceDraft, setEditingPriceDraft] = useState<number>(0);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autoScanTimerRef = useRef<number | null>(null);
@@ -226,27 +233,32 @@ export function PosPage({
     customPrice?: number
   ) => {
     let conversionRate = 1;
-    let unitPrice = product.sell_price;
+    let defaultPrice = product.sell_price;
     if (unitName !== product.base_unit) {
       const matched = product.units.find((u) => u.unit_name === unitName);
       if (matched) {
         conversionRate = matched.conversion_rate;
-        unitPrice = matched.sell_price;
+        defaultPrice = matched.sell_price;
       }
     }
-    const finalPrice = roundVND(customPrice ?? unitPrice);
-    const key = `${product.id}__${unitName}__${finalPrice}`;
+    const finalPrice = roundVND(customPrice ?? defaultPrice);
 
     updateActiveCart((cart) => {
-      const existing = cart.items.find((i) => i.key === key);
+      const existing = cart.items.find(
+        (i) =>
+          i.product_id === product.id &&
+          i.unit_name === unitName &&
+          i.unit_price === finalPrice
+      );
       if (existing) {
         return {
           ...cart,
           items: cart.items.map((i) =>
-            i.key === key ? { ...i, quantity: roundQty(i.quantity + qtyToAdd) } : i
+            i.key === existing.key ? { ...i, quantity: roundQty(i.quantity + qtyToAdd) } : i
           ),
         };
       }
+      const key = `${product.id}__${unitName}__${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return {
         ...cart,
         items: [
@@ -259,6 +271,7 @@ export function PosPage({
             conversion_rate: conversionRate,
             quantity: roundQty(qtyToAdd),
             unit_price: finalPrice,
+            original_unit_price: defaultPrice,
             allow_decimal: product.allow_decimal,
           },
         ],
@@ -366,7 +379,10 @@ export function PosPage({
         price = u.sell_price;
       }
     }
-    const newKey = `${product.id}__${newUnitName}__${price}`;
+
+    if (editingPriceKey === itemKey) {
+      setEditingPriceKey(null);
+    }
 
     updateActiveCart((cart) => ({
       ...cart,
@@ -374,18 +390,31 @@ export function PosPage({
         i.key === itemKey
           ? {
               ...i,
-              key: newKey,
               unit_name: newUnitName,
               conversion_rate: rate,
               unit_price: price,
+              original_unit_price: price,
             }
           : i
       ),
     }));
   };
 
+  const updateItemPrice = (itemKey: string, nextPrice: number) => {
+    const safePrice = roundVND(Math.max(0, nextPrice));
+    updateActiveCart((cart) => ({
+      ...cart,
+      items: cart.items.map((i) =>
+        i.key === itemKey ? { ...i, unit_price: safePrice } : i
+      ),
+    }));
+  };
+
   const updateItemQty = (itemKey: string, nextQty: number) => {
     if (nextQty <= 0) {
+      if (editingPriceKey === itemKey) {
+        setEditingPriceKey(null);
+      }
       updateActiveCart((cart) => ({
         ...cart,
         items: cart.items.filter((i) => i.key !== itemKey),
@@ -484,6 +513,7 @@ export function PosPage({
               type="button"
               onClick={() => {
                 if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
+                  setEditingPriceKey(null);
                   updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
                 }
               }}
@@ -561,6 +591,15 @@ export function PosPage({
                   })),
                 ]
               : [{ unit_name: item.unit_name, sell_price: item.unit_price }];
+            const matchedUnitOption = unitOptions.find((u) => u.unit_name === item.unit_name);
+            const defaultPrice =
+              item.original_unit_price ?? matchedUnitOption?.sell_price ?? item.unit_price;
+            const isCustomPrice = item.unit_price !== defaultPrice;
+            const isEditingPrice = editingPriceKey === item.key;
+            const commitPriceEdit = () => {
+              updateItemPrice(item.key, editingPriceDraft);
+              setEditingPriceKey(null);
+            };
 
             return (
               <div
@@ -585,6 +624,98 @@ export function PosPage({
                   >
                     <Trash2 className="h-4.5 w-4.5" />
                   </button>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {isEditingPrice ? (
+                    <>
+                      <VndInput
+                        autoFocus
+                        value={editingPriceDraft}
+                        onChange={setEditingPriceDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitPriceEdit();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingPriceKey(null);
+                          }
+                        }}
+                        wrapperClassName="w-36"
+                        className="rounded-lg border border-blue-500 bg-white px-2.5 py-1.5 text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={commitPriceEdit}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-blue-700 transition"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Lưu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPriceKey(null)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 transition"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Hủy
+                      </button>
+                      {editingPriceDraft !== defaultPrice && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateItemPrice(item.key, defaultPrice);
+                            setEditingPriceKey(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 transition"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Giá gốc
+                        </button>
+                      )}
+                    </>
+                  ) : isCustomPrice ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPriceKey(item.key);
+                          setEditingPriceDraft(item.unit_price);
+                        }}
+                        title="Sửa giá tạm thời cho đơn này"
+                        className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100 transition"
+                      >
+                        <span className="tabular-nums">Giá tạm: {formatVND(item.unit_price)}</span>
+                        <span className="line-through opacity-70 tabular-nums">
+                          {formatVND(defaultPrice)}
+                        </span>
+                        <Pencil className="h-3 w-3 shrink-0" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateItemPrice(item.key, defaultPrice)}
+                        title="Khôi phục giá gốc"
+                        aria-label="Khôi phục giá gốc"
+                        className="inline-flex items-center justify-center rounded-lg border border-amber-200 bg-white p-1.5 text-amber-700 hover:bg-amber-50 transition"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPriceKey(item.key);
+                        setEditingPriceDraft(item.unit_price);
+                      }}
+                      title="Sửa giá tạm thời cho đơn này"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition"
+                    >
+                      <span className="tabular-nums">Đơn giá: {formatVND(item.unit_price)}</span>
+                      <Pencil className="h-3 w-3 shrink-0" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -999,6 +1130,7 @@ export function PosPage({
                   type="button"
                   onClick={() => {
                     if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
+                      setEditingPriceKey(null);
                       updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
                     }
                   }}
@@ -1056,6 +1188,7 @@ export function PosPage({
               discount_value: activeCart.discountValue,
               ...params,
             });
+            setEditingPriceKey(null);
             updateActiveCart((c) => ({
               ...c,
               items: [],

@@ -225,6 +225,65 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(lan.total_debt).toBe(0);
   });
 
+  it('uses overridden temporary unit_price per order without changing catalog sell_price, allows 0, and rejects negative', async () => {
+    const beforeProducts = await getProductsWithDetails();
+    const prodBefore = beforeProducts.find((p) => p.id === 'prod_01')!;
+    const catalogSellPrice = prodBefore.sell_price;
+
+    const overriddenOrder = await createOrder({
+      items: [
+        {
+          product_id: 'prod_01',
+          unit_name: 'Gói',
+          quantity: 2,
+          unit_price: 6000,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 12000,
+    });
+    expect(overriddenOrder.items?.[0].unit_price).toBe(6000);
+    expect(overriddenOrder.items?.[0].line_total).toBe(12000);
+    expect(overriddenOrder.total).toBe(12000);
+    expect(overriddenOrder.profit).toBe(12000 - overriddenOrder.total_cost);
+
+    const afterProducts = await getProductsWithDetails();
+    const prodAfter = afterProducts.find((p) => p.id === 'prod_01')!;
+    expect(prodAfter.sell_price).toBe(catalogSellPrice);
+
+    const freebieOrder = await createOrder({
+      items: [
+        {
+          product_id: 'prod_01',
+          unit_name: 'Gói',
+          quantity: 1,
+          unit_price: 0,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 0,
+    });
+    expect(freebieOrder.items?.[0].unit_price).toBe(0);
+    expect(freebieOrder.items?.[0].line_total).toBe(0);
+    expect(freebieOrder.total).toBe(0);
+    expect(freebieOrder.profit).toBe(-freebieOrder.total_cost);
+
+    await expect(
+      createOrder({
+        items: [
+          {
+            product_id: 'prod_01',
+            unit_name: 'Gói',
+            quantity: 1,
+            unit_price: -1000,
+          },
+        ],
+        payment_method: 'cash',
+        paid_amount: 0,
+      })
+    ).rejects.toThrow('Đơn giá không hợp lệ');
+  });
+
   it('maps Open Food Facts & Open Beauty Facts products to Vietnamese POS categories and units', () => {
     const drink = mapExternalProduct(
       '8935049500544',
