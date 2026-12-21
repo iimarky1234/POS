@@ -156,6 +156,7 @@ export interface StoreSettings {
   ai_api_key: string;
   ai_model: string;
   ai_base_url: string;
+  custom_categories: string[];
 }
 
 export type SyncResource = 'products' | 'customers' | 'orders' | 'settings' | 'all';

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { normalizeCategoryList } from '../shared/bulkProducts.ts';
 import {
   addDaysToDateStr,
   daysUntilExpiry,
@@ -335,6 +336,15 @@ function parseSettings(rows: Array<{ key: string; value: string }>): StoreSettin
   const ai_provider: StoreSettings['ai_provider'] =
     map.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'gemini';
 
+  let custom_categories: string[] = [];
+  if (map.custom_categories) {
+    try {
+      custom_categories = normalizeCategoryList(JSON.parse(map.custom_categories));
+    } catch {
+      custom_categories = [];
+    }
+  }
+
   return {
     store_name: map.store_name || 'Tạp Hóa Minh Anh',
     store_address: map.store_address || '128 Nguyễn Trãi, P.3, Q.5, TP.HCM',
@@ -352,6 +362,7 @@ function parseSettings(rows: Array<{ key: string; value: string }>): StoreSettin
     ai_api_key: map.ai_api_key || '',
     ai_model: map.ai_model || '',
     ai_base_url: map.ai_base_url || '',
+    custom_categories,
   };
 }
 
@@ -575,7 +586,11 @@ function saveSettingsRows(db: DatabaseSync, settings: StoreSettings): void {
   db.exec('DELETE FROM settings');
   const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
   for (const [key, value] of Object.entries(settings)) {
-    stmt.run(key, String(value));
+    const serialized =
+      key === 'custom_categories'
+        ? JSON.stringify(normalizeCategoryList(value))
+        : String(value);
+    stmt.run(key, serialized);
   }
 }
 
@@ -831,6 +846,10 @@ export async function updateSettings(partial: Partial<StoreSettings>): Promise<S
       ai_model: partial.ai_model !== undefined ? String(partial.ai_model) : current.ai_model,
       ai_base_url:
         partial.ai_base_url !== undefined ? String(partial.ai_base_url) : current.ai_base_url,
+      custom_categories:
+        partial.custom_categories !== undefined
+          ? normalizeCategoryList(partial.custom_categories)
+          : current.custom_categories,
     };
 
     saveSettingsRows(db, next);

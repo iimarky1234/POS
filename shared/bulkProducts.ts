@@ -9,6 +9,33 @@ export const DEFAULT_PRODUCT_CATEGORIES = [
   'Khác',
 ];
 
+export function normalizeCategoryList(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+export function mergeProductCategories(
+  customCategories: string[],
+  products: Array<{ category?: string }>
+): string[] {
+  return normalizeCategoryList([
+    ...DEFAULT_PRODUCT_CATEGORIES,
+    ...customCategories,
+    ...products.map((p) => p.category || ''),
+  ]);
+}
+
 export interface ParsedPasteRow {
   barcode: string;
   name: string;

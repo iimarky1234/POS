@@ -811,6 +811,7 @@ export function buildSeedData() {
     ai_api_key: '',
     ai_model: '',
     ai_base_url: '',
+    custom_categories: [],
   };
 
   return {

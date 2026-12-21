@@ -17,6 +17,7 @@ import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/
 import {
   computeMarkupSellPrice,
   DEFAULT_PRODUCT_CATEGORIES,
+  normalizeCategoryList,
   parseBulkPasteText,
 } from '../../shared/bulkProducts.ts';
 import type { ProductWithDetails, UpsertProductInput } from '../../shared/types.ts';
@@ -55,6 +56,8 @@ interface BulkDraftRow {
 
 interface BulkAddProductsViewProps {
   existingProducts: ProductWithDetails[];
+  categories: string[];
+  onAddCategory: (name: string) => Promise<string>;
   onSaved: (createdCount: number) => Promise<void>;
   onBack: () => void;
 }
@@ -137,13 +140,38 @@ function loadInitialDraft(): { defaults: BulkDraftDefaults; rows: BulkDraftRow[]
 
 export function BulkAddProductsView({
   existingProducts,
+  categories,
+  onAddCategory,
   onSaved,
   onBack,
 }: BulkAddProductsViewProps) {
   const initial = useMemo(() => loadInitialDraft(), []);
   const [defaults, setDefaults] = useState<BulkDraftDefaults>(initial.defaults);
   const [rows, setRows] = useState<BulkDraftRow[]>(initial.rows);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryError, setCategoryError] = useState('');
   const [showExtended, setShowExtended] = useState(false);
+
+  const effectiveDefaultCategory = categories.includes(defaults.category)
+    ? defaults.category
+    : categories[0] || DEFAULT_PRODUCT_CATEGORIES[0];
+
+  const handleSaveDefaultCategory = async () => {
+    setCategoryError('');
+    setSavingCategory(true);
+    try {
+      const created = await onAddCategory(newCategoryName);
+      setDefaults((d) => ({ ...d, category: created }));
+      setNewCategoryName('');
+      setAddingCategory(false);
+    } catch (err) {
+      setCategoryError(err instanceof Error ? err.message : 'Không thể thêm danh mục.');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [scanInput, setScanInput] = useState('');
@@ -592,17 +620,73 @@ export function BulkAddProductsView({
             <label className="mb-1 block text-xs font-bold text-slate-600">
               Danh mục mặc định
             </label>
-            <select
-              value={defaults.category}
-              onChange={(e) => setDefaults((d) => ({ ...d, category: e.target.value }))}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold"
-            >
-              {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={effectiveDefaultCategory}
+                onChange={(e) => setDefaults((d) => ({ ...d, category: e.target.value }))}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold"
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title="Thêm danh mục mới"
+                onClick={() => {
+                  setAddingCategory((v) => !v);
+                  setCategoryError('');
+                }}
+                className="flex h-[2.125rem] w-[2.125rem] shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {addingCategory && (
+              <div className="mt-1.5 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newCategoryName}
+                    onChange={(e) => {
+                      setNewCategoryName(e.target.value);
+                      if (categoryError) setCategoryError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleSaveDefaultCategory();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setAddingCategory(false);
+                        setNewCategoryName('');
+                        setCategoryError('');
+                      }
+                    }}
+                    placeholder="Tên danh mục..."
+                    className="w-36 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCategory || !newCategoryName.trim()}
+                    onClick={() => void handleSaveDefaultCategory()}
+                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {savingCategory ? '...' : 'Lưu'}
+                  </button>
+                </div>
+                {categoryError && (
+                  <div className="text-[0.6875rem] font-semibold text-rose-600">
+                    {categoryError}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div>
@@ -837,7 +921,7 @@ export function BulkAddProductsView({
                         }
                         className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold focus:border-emerald-600 focus:outline-none"
                       >
-                        {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
+                        {normalizeCategoryList([...categories, row.category]).map((c) => (
                           <option key={c} value={c}>
                             {c}
                           </option>

@@ -36,6 +36,7 @@ import {
   bulkUpdateProducts,
   closeDb,
   createOrder,
+  createProduct,
   deleteCustomer,
   ensureInitialized,
   exportCsvResource,
@@ -581,6 +582,30 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     expect(reloaded.ai_api_key).toBe('sk-test-ai-key');
     expect(reloaded.ai_model).toBe('perplexity/sonar');
     expect(reloaded.ai_base_url).toBe('https://openrouter.ai/api/v1');
+  });
+
+  it('persists normalized custom_categories and allows creating products with them', async () => {
+    const saved = await updateSettings({
+      custom_categories: ['  Đồ ăn vặt  ', 'Văn phòng phẩm', 'Đồ ăn vặt', ''],
+    });
+    expect(saved.custom_categories).toEqual(['Đồ ăn vặt', 'Văn phòng phẩm']);
+
+    const reloaded = await getSettings();
+    expect(reloaded.custom_categories).toEqual(['Đồ ăn vặt', 'Văn phòng phẩm']);
+
+    const created = await createProduct({
+      name: 'Bút bi Thiên Long',
+      category: 'Văn phòng phẩm',
+      base_unit: 'Cây',
+      cost_price: 3000,
+      sell_price: 5000,
+      current_stock: 10,
+      min_stock: 2,
+      is_quick_access: false,
+      allow_decimal: false,
+      units: [],
+    });
+    expect(created.category).toBe('Văn phòng phẩm');
   });
 });
 

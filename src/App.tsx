@@ -10,6 +10,7 @@ import {
   Settings,
   ShoppingBag,
 } from 'lucide-react';
+import { mergeProductCategories } from '../shared/bulkProducts.ts';
 import { daysUntilExpiry, formatVND } from '../shared/format.ts';
 import type {
   Customer,
@@ -67,6 +68,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   ai_api_key: '',
   ai_model: '',
   ai_base_url: '',
+  custom_categories: [],
 };
 
 const CONNECTION_STATUS_UI: Record<
@@ -294,6 +296,41 @@ export function App() {
   const totalDebt = useMemo(
     () => customers.reduce((sum, c) => sum + c.total_debt, 0),
     [customers]
+  );
+
+  const categories = useMemo(
+    () => mergeProductCategories(settings.custom_categories, products),
+    [settings.custom_categories, products]
+  );
+
+  const handleAddCategory = useCallback(
+    async (rawName: string): Promise<string> => {
+      const name = rawName.trim();
+      if (!name) {
+        throw new Error('Vui lòng nhập tên danh mục.');
+      }
+      const existing = categories.find((c) => c.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        return existing;
+      }
+      const updated = await api.updateSettings({
+        custom_categories: [...settings.custom_categories, name],
+      });
+      setSettings(updated);
+      showToast(`Đã thêm danh mục "${name}".`);
+      return name;
+    },
+    [categories, settings.custom_categories, showToast]
+  );
+
+  const handleDeleteCategory = useCallback(
+    async (name: string): Promise<void> => {
+      const next = settings.custom_categories.filter((c) => c !== name);
+      const updated = await api.updateSettings({ custom_categories: next });
+      setSettings(updated);
+      showToast(`Đã xóa danh mục "${name}" khỏi danh sách tùy chỉnh.`);
+    },
+    [settings.custom_categories, showToast]
   );
 
   const toggleSidebar = useCallback(() => {
@@ -629,6 +666,10 @@ export function App() {
                 {activeTab === 'inventory' && (
                   <InventoryPage
                     products={products}
+                    categories={categories}
+                    customCategories={settings.custom_categories}
+                    onAddCategory={handleAddCategory}
+                    onDeleteCategory={handleDeleteCategory}
                     initialFilter={inventoryFilter}
                     onCreateProduct={async (input) => {
                       await api.createProduct(input);

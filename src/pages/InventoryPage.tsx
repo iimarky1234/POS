@@ -16,12 +16,16 @@ import {
   PackagePlus,
   Plus,
   Search,
+  Tag,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
-import { DEFAULT_PRODUCT_CATEGORIES } from '../../shared/bulkProducts.ts';
+import {
+  DEFAULT_PRODUCT_CATEGORIES,
+  normalizeCategoryList,
+} from '../../shared/bulkProducts.ts';
 import {
   daysUntilExpiry,
   formatDateTimeVN,
@@ -45,6 +49,10 @@ import { VndInput } from '../components/VndInput.tsx';
 
 interface InventoryPageProps {
   products: ProductWithDetails[];
+  categories: string[];
+  customCategories: string[];
+  onAddCategory: (name: string) => Promise<string>;
+  onDeleteCategory: (name: string) => Promise<void>;
   initialFilter?: 'all' | 'expiring' | 'low';
   onCreateProduct: (input: UpsertProductInput) => Promise<void>;
   onUpdateProduct: (id: string, input: UpsertProductInput) => Promise<void>;
@@ -62,6 +70,10 @@ interface InventoryPageProps {
 
 export function InventoryPage({
   products,
+  categories,
+  customCategories,
+  onAddCategory,
+  onDeleteCategory,
   initialFilter = 'all',
   onCreateProduct,
   onUpdateProduct,
@@ -85,9 +97,16 @@ export function InventoryPage({
   const [stockInTarget, setStockInTarget] = useState<ProductWithDetails | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<ProductWithDetails | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkCategory, setBulkCategory] = useState<string>(DEFAULT_PRODUCT_CATEGORIES[0]);
+  const [bulkCategory, setBulkCategory] = useState<string>(
+    categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
+  );
   const [bulkWorking, setBulkWorking] = useState(false);
+
+  const effectiveBulkCategory = categories.includes(bulkCategory)
+    ? bulkCategory
+    : categories[0] || DEFAULT_PRODUCT_CATEGORIES[0];
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -115,6 +134,7 @@ export function InventoryPage({
         stockInTarget ||
         adjustTarget ||
         showImportModal ||
+        showCategoriesModal ||
         document.querySelector('.fixed.inset-0.z-50')
       ) {
         return;
@@ -129,7 +149,14 @@ export function InventoryPage({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showBulkAdd, editingProduct, stockInTarget, adjustTarget, showImportModal]);
+  }, [
+    showBulkAdd,
+    editingProduct,
+    stockInTarget,
+    adjustTarget,
+    showImportModal,
+    showCategoriesModal,
+  ]);
 
   useEffect(() => {
     if (tab === 'logs') {
@@ -177,6 +204,8 @@ export function InventoryPage({
     return (
       <BulkAddProductsView
         existingProducts={products}
+        categories={categories}
+        onAddCategory={onAddCategory}
         onSaved={async (count) => {
           await onImported();
           onToast?.(`Đã thêm ${count} sản phẩm mới vào kho.`);
@@ -305,6 +334,14 @@ export function InventoryPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCategoriesModal(true)}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition"
+          >
+            <Tag className="h-4 w-4 text-blue-600" />
+            Danh mục
+          </button>
           <button
             type="button"
             onClick={() => setShowImportModal(true)}
@@ -458,12 +495,12 @@ export function InventoryPage({
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-2.5 py-1.5">
                   <select
-                    value={bulkCategory}
+                    value={effectiveBulkCategory}
                     onChange={(e) => setBulkCategory(e.target.value)}
                     disabled={bulkWorking}
                     className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
                   >
-                    {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
+                    {categories.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -475,7 +512,9 @@ export function InventoryPage({
                     onClick={async () => {
                       setBulkWorking(true);
                       try {
-                        await onBulkUpdate(Array.from(selectedIds), { category: bulkCategory });
+                        await onBulkUpdate(Array.from(selectedIds), {
+                          category: effectiveBulkCategory,
+                        });
                         setSelectedIds(new Set());
                       } finally {
                         setBulkWorking(false);
@@ -826,6 +865,8 @@ export function InventoryPage({
           product={editingProduct === 'new' ? null : editingProduct}
           initialTemplate={editingProduct === 'new' ? cloneSource : null}
           existingProducts={products}
+          categories={categories}
+          onAddCategory={onAddCategory}
           onSave={async (input) => {
             if (editingProduct === 'new') {
               await onCreateProduct(input);
@@ -839,6 +880,17 @@ export function InventoryPage({
             setEditingProduct(null);
             setCloneSource(null);
           }}
+        />
+      )}
+
+      {showCategoriesModal && (
+        <ManageCategoriesModal
+          categories={categories}
+          customCategories={customCategories}
+          products={products}
+          onAddCategory={onAddCategory}
+          onDeleteCategory={onDeleteCategory}
+          onClose={() => setShowCategoriesModal(false)}
         />
       )}
 
@@ -874,16 +926,191 @@ export function InventoryPage({
   );
 }
 
+function ManageCategoriesModal({
+  categories,
+  customCategories,
+  products,
+  onAddCategory,
+  onDeleteCategory,
+  onClose,
+}: {
+  categories: string[];
+  customCategories: string[];
+  products: ProductWithDetails[];
+  onAddCategory: (name: string) => Promise<string>;
+  onDeleteCategory: (name: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingName, setDeletingName] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  const productCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of products) {
+      map.set(p.category, (map.get(p.category) || 0) + 1);
+    }
+    return map;
+  }, [products]);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await onAddCategory(name);
+      setName('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể thêm danh mục.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (cat: string) => {
+    setError('');
+    setDeletingName(cat);
+    try {
+      await onDeleteCategory(cat);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xóa danh mục.');
+    } finally {
+      setDeletingName(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+              <Tag className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">Quản lý danh mục</h2>
+              <p className="text-xs font-medium text-slate-500">
+                Thêm hoặc xóa danh mục tùy chỉnh cho sản phẩm trong kho
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleAdd} className="border-b border-slate-200 bg-slate-50/70 p-4 space-y-2">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              autoFocus
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="VD: Đồ ăn vặt, Văn phòng phẩm, Đông lạnh..."
+              className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+            />
+            <button
+              type="submit"
+              disabled={submitting || !name.trim()}
+              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              Thêm danh mục
+            </button>
+          </div>
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">
+              {error}
+            </div>
+          )}
+        </form>
+
+        <div className="pos-scroll flex-1 overflow-y-auto divide-y divide-slate-100 px-4 py-2">
+          {categories.map((cat) => {
+            const count = productCounts.get(cat) || 0;
+            const isDefault = DEFAULT_PRODUCT_CATEGORIES.includes(cat);
+            const isCustom = customCategories.includes(cat);
+            return (
+              <div key={cat} className="flex items-center justify-between gap-3 py-2.5 px-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-bold text-slate-900">{cat}</span>
+                    {isDefault && (
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-bold text-slate-600">
+                        Mặc định
+                      </span>
+                    )}
+                    <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[0.6875rem] font-bold text-blue-700 tabular-nums">
+                      {count} SP
+                    </span>
+                  </div>
+                  {isCustom && count > 0 && (
+                    <div className="mt-0.5 text-[0.6875rem] text-slate-500">
+                      Xóa sẽ chỉ bỏ khỏi danh sách chọn; sản phẩm đang dùng vẫn giữ nguyên tên danh mục.
+                    </div>
+                  )}
+                </div>
+
+                {isCustom && (
+                  <button
+                    type="button"
+                    disabled={deletingName === cat}
+                    onClick={() => void handleDelete(cat)}
+                    title={
+                      count > 0
+                        ? `Xóa "${cat}" khỏi danh sách tùy chỉnh (sản phẩm hiện có vẫn giữ nguyên tên danh mục)`
+                        : `Xóa "${cat}" khỏi danh sách tùy chỉnh`
+                    }
+                    className="shrink-0 rounded-lg bg-slate-100 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    {deletingName === cat ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex justify-end border-t border-slate-200 px-6 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-50"
+          >
+            Đóng
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ProductFormModal({
   product,
   initialTemplate = null,
   existingProducts,
+  categories,
+  onAddCategory,
   onSave,
   onClose,
 }: {
   product: ProductWithDetails | null;
   initialTemplate?: ProductWithDetails | null;
   existingProducts: ProductWithDetails[];
+  categories: string[];
+  onAddCategory: (name: string) => Promise<string>;
   onSave: (input: UpsertProductInput) => Promise<void>;
   onClose: () => void;
 }) {
@@ -893,7 +1120,13 @@ function ProductFormModal({
   );
   const [sku, setSku] = useState(product?.sku || '');
   const [barcode, setBarcode] = useState(product?.barcode || '');
-  const [category, setCategory] = useState(template?.category || DEFAULT_PRODUCT_CATEGORIES[0]);
+  const [category, setCategory] = useState(
+    template?.category || categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
+  );
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [categoryError, setCategoryError] = useState('');
   const [baseUnit, setBaseUnit] = useState(template?.base_unit || 'Cái');
   const [costPrice, setCostPrice] = useState<number>(template?.cost_price ?? 0);
   const [sellPrice, setSellPrice] = useState<number>(template?.sell_price ?? 0);
@@ -918,6 +1151,26 @@ function ProductFormModal({
   const [lookupStatus, setLookupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [lookupCandidates, setLookupCandidates] = useState<BarcodeCandidate[]>([]);
   const lastLookedUpRef = useRef<{ code: string; at: number } | null>(null);
+
+  const categoryOptions = useMemo(
+    () => normalizeCategoryList([...categories, category]),
+    [categories, category]
+  );
+
+  const handleSaveNewCategory = async () => {
+    setCategoryError('');
+    setSavingCategory(true);
+    try {
+      const created = await onAddCategory(newCategoryName);
+      setCategory(created);
+      setNewCategoryName('');
+      setAddingCategory(false);
+    } catch (err) {
+      setCategoryError(err instanceof Error ? err.message : 'Không thể thêm danh mục.');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
 
   const duplicateProduct = useMemo(() => {
     const clean = barcode.trim();
@@ -1205,17 +1458,83 @@ function ProductFormModal({
 
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Danh mục</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
-              >
-                {DEFAULT_PRODUCT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                >
+                  {categoryOptions.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingCategory((v) => !v);
+                    setCategoryError('');
+                  }}
+                  className="shrink-0 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-2 text-xs font-extrabold text-blue-700 hover:bg-blue-100"
+                >
+                  + Thêm
+                </button>
+              </div>
+              {addingCategory && (
+                <div className="mt-1.5 space-y-1">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newCategoryName}
+                      onChange={(e) => {
+                        setNewCategoryName(e.target.value);
+                        if (categoryError) setCategoryError('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleSaveNewCategory();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setAddingCategory(false);
+                          setNewCategoryName('');
+                          setCategoryError('');
+                        }
+                      }}
+                      placeholder="Tên danh mục mới..."
+                      className="min-w-0 flex-1 rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:border-blue-600 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCategory || !newCategoryName.trim()}
+                      onClick={() => void handleSaveNewCategory()}
+                      className="rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      {savingCategory ? '...' : 'Lưu'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategory(false);
+                        setNewCategoryName('');
+                        setCategoryError('');
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                  {categoryError && (
+                    <div className="text-[0.6875rem] font-semibold text-rose-600">
+                      {categoryError}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Đơn vị cơ bản *</label>
