@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -35,6 +35,11 @@ import {
   getClientId,
   getTokenForServer,
 } from './lib/connection.ts';
+import {
+  clearBootstrapCache,
+  readBootstrapCache,
+  writeBootstrapCache,
+} from './lib/localCache.ts';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { DebtPage } from './pages/DebtPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
@@ -165,6 +170,7 @@ export function App() {
   const [syncTick, setSyncTick] = useState(0);
   const [toast, setToast] = useState<string>('');
   const [showSettings, setShowSettings] = useState(false);
+  const hasFreshServerDataRef = useRef(false);
 
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [receiptModalState, setReceiptModalState] = useState<{
@@ -183,12 +189,14 @@ export function App() {
   }, [toast]);
 
   const handleUnauthorized = useCallback(() => {
+    hasFreshServerDataRef.current = false;
+    void clearBootstrapCache(serverUrl);
     setConnected(false);
     setConnectionStatus('disconnected');
     setShowServerModal(false);
     setConnectMessage('Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng. Vui lòng đăng nhập lại.');
     showToast('Mã truy cập không hợp lệ hoặc đã hết hạn.');
-  }, [showToast]);
+  }, [serverUrl, showToast]);
 
   useEffect(() => {
     setUnauthorizedHandler(handleUnauthorized);
@@ -199,6 +207,7 @@ export function App() {
     setLoading(true);
     try {
       const data = await api.bootstrap();
+      hasFreshServerDataRef.current = true;
       setProducts(data.products);
       setCustomers(data.customers);
       setOrders(data.orders);
@@ -206,12 +215,13 @@ export function App() {
       setStoreMap(data.store_map ?? DEFAULT_STORE_MAP);
       setHasLoadedOnce(true);
       setSyncTick((t) => t + 1);
+      void writeBootstrapCache(serverUrl, data);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [serverUrl, showToast]);
 
   const reloadResource = useCallback(async (resource: SyncResource) => {
     try {
@@ -246,6 +256,7 @@ export function App() {
         }
         case 'all': {
           const data = await api.bootstrap();
+          hasFreshServerDataRef.current = true;
           setProducts(data.products);
           setCustomers(data.customers);
           setOrders(data.orders);
@@ -262,9 +273,40 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!connected) {
+      hasFreshServerDataRef.current = false;
+      return;
+    }
+    hasFreshServerDataRef.current = false;
+    let cancelled = false;
+    void readBootstrapCache(serverUrl).then((cached) => {
+      if (cancelled || !cached || hasFreshServerDataRef.current) return;
+      setProducts(cached.products);
+      setCustomers(cached.customers);
+      setOrders(cached.orders);
+      setSettings(cached.settings);
+      setStoreMap(cached.store_map ?? DEFAULT_STORE_MAP);
+      setHasLoadedOnce(true);
+    });
     void loadAll();
-  }, [connected, connectionEpoch, loadAll]);
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, serverUrl, connectionEpoch, loadAll]);
+
+  useEffect(() => {
+    if (!connected || !hasLoadedOnce || !hasFreshServerDataRef.current) return;
+    const timer = window.setTimeout(() => {
+      void writeBootstrapCache(serverUrl, {
+        products,
+        customers,
+        orders,
+        settings,
+        store_map: storeMap,
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [connected, hasLoadedOnce, serverUrl, products, customers, orders, settings, storeMap]);
 
   useEffect(() => {
     if (!connected) {
@@ -716,28 +758,28 @@ export function App() {
                     initialFilter={inventoryFilter}
                     onCreateProduct={async (input) => {
                       const created = await api.createProduct(input);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã thêm sản phẩm mới vào kho.');
                       return created;
                     }}
                     onUpdateProduct={async (id, input) => {
                       await api.updateProduct(id, input);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã cập nhật sản phẩm.');
                     }}
                     onDeleteProduct={async (id) => {
                       await api.deleteProduct(id);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã xóa sản phẩm.');
                     }}
                     onBulkDelete={async (ids) => {
                       const res = await api.bulkDeleteProducts(ids);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast(`Đã xóa ${res.deleted} sản phẩm đã chọn.`);
                     }}
                     onBulkUpdate={async (ids: string[], patch: BulkUpdateProductsPatch) => {
                       const res = await api.bulkUpdateProducts(ids, patch);
-                      await loadAll();
+                      await reloadResource('products');
                       if (patch.price_adjustment) {
                         showToast(`Đã cập nhật giá cho ${res.updated} sản phẩm đã chọn.`);
                       } else {
@@ -746,16 +788,16 @@ export function App() {
                     }}
                     onStockIn={async (id, input) => {
                       await api.stockIn(id, input);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã nhập hàng và cập nhật giá vốn bình quân.');
                     }}
                     onAdjustStock={async (id, input) => {
                       await api.adjustStock(id, input);
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã cập nhật kiểm kho.');
                     }}
                     onImported={async () => {
-                      await loadAll();
+                      await reloadResource('products');
                       showToast('Đã nhập danh sách sản phẩm từ CSV.');
                     }}
                     onToast={showToast}
@@ -904,6 +946,7 @@ export function App() {
             }}
             onResetDemo={async () => {
               const data = await api.resetDemo();
+              hasFreshServerDataRef.current = true;
               setProducts(data.products);
               setCustomers(data.customers);
               setOrders(data.orders);
@@ -923,6 +966,7 @@ export function App() {
             initialUrl={serverUrl}
             onConnected={(nextUrl) => {
               const changed = nextUrl !== serverUrl;
+              hasFreshServerDataRef.current = false;
               setServerUrl(nextUrl);
               setShowServerModal(false);
               setConnectMessage('');

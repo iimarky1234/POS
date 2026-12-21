@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startPosServer } from '../index.ts';
 import { closeDb } from '../store.ts';
@@ -591,5 +593,84 @@ describe('POS HTTP & SSE Server', () => {
     } finally {
       await sse.close();
     }
+  });
+
+  it('gzip-compresses large JSON responses when Accept-Encoding includes gzip', async () => {
+    const baseUrl = await bootServer();
+    const rawResponse = await new Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: Buffer;
+    }>((resolve, reject) => {
+      const req = http.get(
+        `${baseUrl}/api/bootstrap`,
+        {
+          headers: {
+            Authorization: `Bearer ${TEST_TOKEN}`,
+            'Accept-Encoding': 'gzip',
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+        }
+      );
+      req.on('error', reject);
+    });
+
+    expect(rawResponse.statusCode).toBe(200);
+    expect(rawResponse.headers['content-encoding']).toBe('gzip');
+    expect(rawResponse.headers['content-type']).toContain('application/json');
+    expect(String(rawResponse.headers.vary || '')).toMatch(/Accept-Encoding/i);
+    expect(rawResponse.body[0]).toBe(0x1f);
+    expect(rawResponse.body[1]).toBe(0x8b);
+
+    const decoded = JSON.parse(zlib.gunzipSync(rawResponse.body).toString('utf8')) as {
+      products: unknown[];
+    };
+    expect(Array.isArray(decoded.products)).toBe(true);
+    expect(decoded.products.length).toBeGreaterThan(0);
+
+    const plainResponse = await new Promise<{
+      statusCode: number;
+      headers: http.IncomingHttpHeaders;
+      body: Buffer;
+    }>((resolve, reject) => {
+      const req = http.get(
+        `${baseUrl}/api/bootstrap`,
+        {
+          headers: {
+            Authorization: `Bearer ${TEST_TOKEN}`,
+            'Accept-Encoding': 'identity',
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+        }
+      );
+      req.on('error', reject);
+    });
+
+    expect(plainResponse.statusCode).toBe(200);
+    expect(plainResponse.headers['content-encoding']).toBeUndefined();
+    const plainDecoded = JSON.parse(plainResponse.body.toString('utf8')) as {
+      products: unknown[];
+    };
+    expect(plainDecoded.products.length).toBe(decoded.products.length);
   });
 });

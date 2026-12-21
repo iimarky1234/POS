@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -32,7 +32,6 @@ import {
   normalizeCategoryList,
 } from '../../shared/bulkProducts.ts';
 import {
-  daysUntilExpiry,
   formatDateTimeVN,
   formatDateVN,
   formatQty,
@@ -56,7 +55,15 @@ import { BulkAddProductsView } from '../components/BulkAddProductsView.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 import { compressImageFileToDataUrl } from '../lib/imageUpload.ts';
+import {
+  buildProductSearchIndex,
+  matchesIndexedProduct,
+  useMediaQuery,
+} from '../lib/productSearch.ts';
 import type { ProductLocationInfo } from './StoreMapPage.tsx';
+
+const INITIAL_VISIBLE_PRODUCTS = 48;
+const LOAD_MORE_STEP = 48;
 
 interface InventoryPageProps {
   products: ProductWithDetails[];
@@ -99,8 +106,12 @@ export function InventoryPage({
   onImported,
   onToast,
 }: InventoryPageProps) {
+  const isDesktop = useMediaQuery('(min-width: 768px)');
   const [tab, setTab] = useState<'all' | 'expiring' | 'low' | 'logs'>(initialFilter);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [stockLogs, setStockLogs] = useState<StockLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -185,37 +196,69 @@ export function InventoryPage({
     }
   }, [tab]);
 
+  const productIndex = useMemo(() => buildProductSearchIndex(products), [products]);
+
   const expiringCount = useMemo(
     () =>
-      products.filter((p) => {
-        const d = daysUntilExpiry(p.nearest_expiry_date);
-        return d !== null && d <= 30;
-      }).length,
-    [products]
+      productIndex.filter((entry) => entry.expDays !== null && entry.expDays <= 30)
+        .length,
+    [productIndex]
   );
 
   const lowStockCount = useMemo(
-    () => products.filter((p) => p.current_stock <= p.min_stock).length,
-    [products]
+    () =>
+      productIndex.filter(
+        (entry) => entry.product.current_stock <= entry.product.min_stock
+      ).length,
+    [productIndex]
   );
 
-  const filteredProducts = useMemo(() => {
-    const q = normalizeVi(search);
-    return products.filter((p) => {
+  const filteredEntries = useMemo(() => {
+    const rawTrimmed = deferredSearch.trim();
+    const normQuery = normalizeVi(rawTrimmed);
+    return productIndex.filter((entry) => {
       if (tab === 'expiring') {
-        const d = daysUntilExpiry(p.nearest_expiry_date);
-        if (d === null || d > 30) return false;
+        if (entry.expDays === null || entry.expDays > 30) return false;
       } else if (tab === 'low') {
-        if (p.current_stock > p.min_stock) return false;
+        if (entry.product.current_stock > entry.product.min_stock) return false;
       }
-      if (!q) return true;
-      return (
-        normalizeVi(p.name).includes(q) ||
-        normalizeVi(p.sku).includes(q) ||
-        p.barcode.includes(search.trim())
-      );
+      return matchesIndexedProduct(entry, normQuery, rawTrimmed);
     });
-  }, [products, tab, search]);
+  }, [productIndex, tab, deferredSearch]);
+
+  const filteredProducts = useMemo(
+    () => filteredEntries.map((entry) => entry.product),
+    [filteredEntries]
+  );
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_PRODUCTS);
+  }, [deferredSearch, tab]);
+
+  const visibleEntries = useMemo(
+    () => filteredEntries.slice(0, visibleCount),
+    [filteredEntries, visibleCount]
+  );
+
+  const remainingProductsCount = Math.max(0, filteredEntries.length - visibleCount);
+
+  useEffect(() => {
+    if (tab === 'logs' || remainingProductsCount <= 0) return;
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) =>
+            Math.min(prev + LOAD_MORE_STEP, filteredEntries.length)
+          );
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [tab, isDesktop, remainingProductsCount, filteredEntries.length]);
 
   const allFilteredSelected =
     filteredProducts.length > 0 && filteredProducts.every((p) => selectedIds.has(p.id));
@@ -648,44 +691,44 @@ export function InventoryPage({
 
           <div className="pos-card overflow-hidden rounded-2xl">
             {/* Mobile Product Card List */}
-            <div className="space-y-2.5 p-2.5 md:hidden">
-              {filteredProducts.length > 0 && (
-                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-extrabold text-slate-700">
-                  <span className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`Chọn tất cả (${filteredProducts.length})`}
-                      checked={allFilteredSelected}
-                      ref={(el) => {
-                        if (!el) return;
-                        el.indeterminate = someFilteredSelected && !allFilteredSelected;
-                      }}
-                      onChange={(e) => toggleSelectAll(e.target.checked)}
-                      className="h-4 w-4 cursor-pointer rounded accent-blue-600"
-                    />
-                    Chọn tất cả ({filteredProducts.length})
-                  </span>
-                  {selectedIds.size > 0 && (
-                    <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-700">
-                      Đã chọn {selectedIds.size}
+            {!isDesktop && (
+              <div className="space-y-2.5 p-2.5">
+                {filteredProducts.length > 0 && (
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-extrabold text-slate-700">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn tất cả (${filteredProducts.length})`}
+                        checked={allFilteredSelected}
+                        ref={(el) => {
+                          if (!el) return;
+                          el.indeterminate = someFilteredSelected && !allFilteredSelected;
+                        }}
+                        onChange={(e) => toggleSelectAll(e.target.checked)}
+                        className="h-4 w-4 cursor-pointer rounded accent-blue-600"
+                      />
+                      Chọn tất cả ({filteredProducts.length})
                     </span>
-                  )}
-                </label>
-              )}
+                    {selectedIds.size > 0 && (
+                      <span className="rounded-md bg-blue-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-700">
+                        Đã chọn {selectedIds.size}
+                      </span>
+                    )}
+                  </label>
+                )}
 
-              {filteredProducts.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
-                  Không tìm thấy sản phẩm phù hợp.
-                </div>
-              ) : (
-                filteredProducts.map((p) => {
-                  const expDays = daysUntilExpiry(p.nearest_expiry_date);
-                  const isExpiring = expDays !== null && expDays <= 30;
-                  const isLow = p.current_stock <= p.min_stock;
-                  const isExpanded = expandedId === p.id;
-                  const isSelected = selectedIds.has(p.id);
-                  const imgSrc = resolveAssetUrl(p.image_url);
-                  const locs = productLocations?.[p.id] || [];
+                {filteredEntries.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
+                    Không tìm thấy sản phẩm phù hợp.
+                  </div>
+                ) : (
+                  visibleEntries.map(({ product: p, expDays }) => {
+                    const isExpiring = expDays !== null && expDays <= 30;
+                    const isLow = p.current_stock <= p.min_stock;
+                    const isExpanded = expandedId === p.id;
+                    const isSelected = selectedIds.has(p.id);
+                    const imgSrc = resolveAssetUrl(p.image_url);
+                    const locs = productLocations?.[p.id] || [];
 
                   return (
                     <div
@@ -933,45 +976,46 @@ export function InventoryPage({
                     </div>
                   );
                 })
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Desktop Table */}
-            <div className="pos-scroll hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="w-10 px-4 py-3.5">
-                      <input
-                        type="checkbox"
-                        aria-label="Chọn tất cả sản phẩm đang hiển thị"
-                        checked={allFilteredSelected}
-                        ref={(el) => {
-                          if (!el) return;
-                          el.indeterminate = someFilteredSelected && !allFilteredSelected;
-                        }}
-                        onChange={(e) => toggleSelectAll(e.target.checked)}
-                        className="h-4 w-4 cursor-pointer rounded accent-blue-600"
-                      />
-                    </th>
-                    <th className="px-4 py-3.5">Sản phẩm</th>
-                    <th className="px-4 py-3.5">Danh mục</th>
-                    <th className="px-4 py-3.5 text-right">Giá vốn</th>
-                    <th className="px-4 py-3.5 text-right">Giá bán</th>
-                    <th className="px-4 py-3.5 text-right">Tồn kho</th>
-                    <th className="px-4 py-3.5">HSD gần nhất</th>
-                    <th className="px-4 py-3.5 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredProducts.map((p) => {
-                    const expDays = daysUntilExpiry(p.nearest_expiry_date);
-                    const isExpiring = expDays !== null && expDays <= 30;
-                    const isLow = p.current_stock <= p.min_stock;
-                    const isExpanded = expandedId === p.id;
-                    const isSelected = selectedIds.has(p.id);
-                    const imgSrc = resolveAssetUrl(p.image_url);
-                    const locs = productLocations?.[p.id] || [];
+            {isDesktop && (
+              <div className="pos-scroll overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="w-10 px-4 py-3.5">
+                        <input
+                          type="checkbox"
+                          aria-label="Chọn tất cả sản phẩm đang hiển thị"
+                          checked={allFilteredSelected}
+                          ref={(el) => {
+                            if (!el) return;
+                            el.indeterminate = someFilteredSelected && !allFilteredSelected;
+                          }}
+                          onChange={(e) => toggleSelectAll(e.target.checked)}
+                          className="h-4 w-4 cursor-pointer rounded accent-blue-600"
+                        />
+                      </th>
+                      <th className="px-4 py-3.5">Sản phẩm</th>
+                      <th className="px-4 py-3.5">Danh mục</th>
+                      <th className="px-4 py-3.5 text-right">Giá vốn</th>
+                      <th className="px-4 py-3.5 text-right">Giá bán</th>
+                      <th className="px-4 py-3.5 text-right">Tồn kho</th>
+                      <th className="px-4 py-3.5">HSD gần nhất</th>
+                      <th className="px-4 py-3.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleEntries.map(({ product: p, expDays }) => {
+                      const isExpiring = expDays !== null && expDays <= 30;
+                      const isLow = p.current_stock <= p.min_stock;
+                      const isExpanded = expandedId === p.id;
+                      const isSelected = selectedIds.has(p.id);
+                      const imgSrc = resolveAssetUrl(p.image_url);
+                      const locs = productLocations?.[p.id] || [];
 
                     return (
                       <Fragment key={p.id}>
@@ -1235,9 +1279,29 @@ export function InventoryPage({
                       </Fragment>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {remainingProductsCount > 0 && (
+              <div
+                ref={loadMoreRef}
+                className="flex justify-center border-t border-slate-100 bg-slate-50/60 px-4 py-3"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleCount((prev) =>
+                      Math.min(prev + LOAD_MORE_STEP, filteredEntries.length)
+                    )
+                  }
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-extrabold text-slate-700 shadow-2xs transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  Hiển thị thêm (còn {remainingProductsCount} sản phẩm)
+                </button>
+              </div>
+            )}
           </div>
         </>
       )}

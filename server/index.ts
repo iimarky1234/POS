@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import type { BulkUpdateProductsPatch, HealthResponse } from '../shared/types.ts';
 import { lookupBarcode, testAiBarcodeLookup } from './barcodeLookup.ts';
 import { isTokenValid, resolveAccessToken } from './env.ts';
@@ -96,6 +97,34 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
 
   app.use(cors());
   app.use(express.json({ limit: '10mb' }));
+
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/events') {
+      next();
+      return;
+    }
+    if (!(req.header('accept-encoding') || '').match(/\bgzip\b/i)) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = (body: unknown) => {
+      if (res.headersSent || res.getHeader('content-encoding')) {
+        return origJson(body);
+      }
+      const serialized = JSON.stringify(body);
+      if (serialized === undefined || Buffer.byteLength(serialized, 'utf8') < 1024) {
+        return origJson(body);
+      }
+      const compressed = zlib.gzipSync(Buffer.from(serialized, 'utf8'), { level: 6 });
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', String(compressed.length));
+      return res.send(compressed);
+    };
+    next();
+  });
 
   app.get('/uploads/:filename', (req, res) => {
     const filename = req.params.filename;

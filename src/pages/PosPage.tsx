@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
 import {
-  daysUntilExpiry,
   formatQty,
   formatVND,
   isValidQtyDraft,
@@ -39,6 +38,11 @@ import { resolveAssetUrl } from '../api.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
 import { VndInput } from '../components/VndInput.tsx';
+import {
+  buildProductSearchIndex,
+  matchesIndexedProduct,
+  useMediaQuery,
+} from '../lib/productSearch.ts';
 import type { ProductLocationInfo } from './StoreMapPage.tsx';
 
 export interface CartItem {
@@ -87,6 +91,8 @@ interface PosPageProps {
 }
 
 const CART_STORAGE_KEY = 'pos_held_carts_v1';
+const INITIAL_VISIBLE_PRODUCTS = 48;
+const LOAD_MORE_STEP = 48;
 
 const INITIAL_CARTS: HeldCart[] = [
   { id: 'tab_1', label: 'Đơn 1', items: [], discountType: 'amount', discountValue: 0 },
@@ -146,7 +152,9 @@ export function PosPage({
 }: PosPageProps) {
   const initialCartState = useMemo(() => loadSavedCartState(), []);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
   const [carts, setCarts] = useState<HeldCart[]>(initialCartState.carts);
   const [activeCartId, setActiveCartId] = useState<string>(initialCartState.activeCartId);
   const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
@@ -155,8 +163,11 @@ export function PosPage({
   const [editingPriceKey, setEditingPriceKey] = useState<string | null>(null);
   const [editingPriceDraft, setEditingPriceDraft] = useState<number>(0);
 
+  const isDesktopGrid = useMediaQuery('(min-width: 1024px)');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autoScanTimerRef = useRef<number | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
@@ -205,9 +216,13 @@ export function PosPage({
     return Array.from(set);
   }, [products]);
 
-  const filteredProducts = useMemo(() => {
-    const q = normalizeVi(search);
-    return products.filter((p) => {
+  const productIndex = useMemo(() => buildProductSearchIndex(products), [products]);
+
+  const filteredEntries = useMemo(() => {
+    const rawTrimmed = deferredSearch.trim();
+    const normQuery = normalizeVi(rawTrimmed);
+    return productIndex.filter((entry) => {
+      const p = entry.product;
       if (categoryFilter === 'QUICK' && !p.is_quick_access) return false;
       if (
         categoryFilter !== 'ALL' &&
@@ -216,15 +231,41 @@ export function PosPage({
       ) {
         return false;
       }
-      if (!q) return true;
-      const inName = normalizeVi(p.name).includes(q);
-      const inSku = normalizeVi(p.sku).includes(q);
-      const inBarcode =
-        p.barcode.includes(search.trim()) ||
-        p.units.some((u) => u.barcode && u.barcode.includes(search.trim()));
-      return inName || inSku || inBarcode;
+      return matchesIndexedProduct(entry, normQuery, rawTrimmed);
     });
-  }, [products, search, categoryFilter]);
+  }, [productIndex, deferredSearch, categoryFilter]);
+
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_PRODUCTS);
+  }, [deferredSearch, categoryFilter]);
+
+  const visibleEntries = useMemo(
+    () => filteredEntries.slice(0, visibleCount),
+    [filteredEntries, visibleCount]
+  );
+
+  const remainingProductsCount = Math.max(0, filteredEntries.length - visibleCount);
+
+  useEffect(() => {
+    if (remainingProductsCount <= 0) return;
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) =>
+            Math.min(prev + LOAD_MORE_STEP, filteredEntries.length)
+          );
+        }
+      },
+      {
+        root: isDesktopGrid ? gridContainerRef.current : null,
+        rootMargin: '300px',
+      }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [remainingProductsCount, isDesktopGrid, filteredEntries.length]);
 
   const addToCart = (
     product: ProductWithDetails,
@@ -354,10 +395,23 @@ export function PosPage({
       return;
     }
 
-    // 2. If only 1 filtered product matches search, add it
-    if (filteredProducts.length === 1) {
+    // 2. Match directly against live search index so barcode scanners never read stale deferred results
+    const normQuery = normalizeVi(raw);
+    const liveMatches = productIndex.filter((entry) => {
+      const p = entry.product;
+      if (categoryFilter === 'QUICK' && !p.is_quick_access) return false;
+      if (
+        categoryFilter !== 'ALL' &&
+        categoryFilter !== 'QUICK' &&
+        p.category !== categoryFilter
+      ) {
+        return false;
+      }
+      return matchesIndexedProduct(entry, normQuery, raw);
+    });
+    if (liveMatches.length === 1) {
       e.preventDefault();
-      const only = filteredProducts[0];
+      const only = liveMatches[0].product;
       addToCart(only, only.base_unit, 1);
       onToast(`Đã thêm: ${only.name}`);
       setSearch('');
@@ -924,22 +978,22 @@ export function PosPage({
         </div>
 
         {/* Product Grid */}
-        <div className="pos-scroll flex-1 overflow-y-auto pr-1">
-          {filteredProducts.length === 0 ? (
+        <div ref={gridContainerRef} className="pos-scroll flex-1 overflow-y-auto pr-1">
+          {filteredEntries.length === 0 ? (
             <div className="flex h-56 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white text-slate-500">
               <p className="text-base font-bold">Không tìm thấy sản phẩm phù hợp</p>
               <p className="text-sm">Thử gõ từ khóa khác hoặc bấm Xóa tìm kiếm</p>
             </div>
           ) : (
-            <div className={productGridClass}>
-              {filteredProducts.map((p) => {
-                const expDays = daysUntilExpiry(p.nearest_expiry_date);
-                const isExpiring = expDays !== null && expDays <= 30;
-                const isLow = p.current_stock <= p.min_stock;
-                const isNegative = p.current_stock <= 0;
-                const imgSrc = resolveAssetUrl(p.image_url);
-                const locs = productLocations?.[p.id] || [];
-                const primaryLoc = locs[0];
+            <>
+              <div className={productGridClass}>
+                {visibleEntries.map(({ product: p, expDays }) => {
+                  const isExpiring = expDays !== null && expDays <= 30;
+                  const isLow = p.current_stock <= p.min_stock;
+                  const isNegative = p.current_stock <= 0;
+                  const imgSrc = resolveAssetUrl(p.image_url);
+                  const locs = productLocations?.[p.id] || [];
+                  const primaryLoc = locs[0];
 
                 return (
                   <div
@@ -1045,7 +1099,24 @@ export function PosPage({
                   </div>
                 );
               })}
-            </div>
+              </div>
+
+              {remainingProductsCount > 0 && (
+                <div ref={loadMoreRef} className="mt-3 flex justify-center pb-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleCount((prev) =>
+                        Math.min(prev + LOAD_MORE_STEP, filteredEntries.length)
+                      )
+                    }
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-extrabold text-slate-700 shadow-2xs transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    Hiển thị thêm (còn {remainingProductsCount} SP)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
