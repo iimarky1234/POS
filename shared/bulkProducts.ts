@@ -1,3 +1,5 @@
+import type { BulkPriceRounding } from './types.ts';
+
 export const DEFAULT_PRODUCT_CATEGORIES = [
   'Đồ uống',
   'Mì gói',
@@ -56,6 +58,26 @@ export function computeMarkupSellPrice(costPrice: number, marginPercent: number)
   if (!Number.isFinite(marginPercent) || marginPercent < 0) return 0;
   const raw = costPrice * (1 + marginPercent / 100);
   return Math.ceil(raw / 500) * 500;
+}
+
+/**
+ * Adjusts a price by a percentage delta (positive or negative) and rounds to the nearest step.
+ */
+export function computeAdjustedPrice(
+  basePrice: number,
+  percent: number,
+  rounding: BulkPriceRounding = 500
+): number {
+  if (!Number.isFinite(basePrice) || basePrice <= 0 || !Number.isFinite(percent)) {
+    return 0;
+  }
+  const raw = basePrice * (1 + percent / 100);
+  if (raw <= 0) return 0;
+  if (rounding > 1) {
+    const rounded = Math.round(raw / rounding) * rounding;
+    return rounded > 0 ? rounded : rounding;
+  }
+  return Math.round(raw);
 }
 
 function parseVndNumber(raw: string): number {

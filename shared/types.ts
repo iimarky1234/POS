@@ -304,6 +304,22 @@ export interface BulkCreateProductsResult {
   errors: Array<{ index: number; barcode: string; name: string; reason: string }>;
 }
 
+export type BulkPriceTarget = 'sell_price' | 'cost_price' | 'both' | 'sell_from_cost';
+export type BulkPriceRounding = 1 | 100 | 500 | 1000;
+
+export interface BulkPriceAdjustment {
+  target: BulkPriceTarget;
+  percent: number;
+  rounding?: BulkPriceRounding;
+  include_units?: boolean;
+}
+
+export interface BulkUpdateProductsPatch {
+  category?: string;
+  is_quick_access?: boolean;
+  price_adjustment?: BulkPriceAdjustment;
+}
+
 export type MapBlockType = 'shelf' | 'fridge' | 'counter' | 'table' | 'storage' | 'wall' | 'entrance';
 export type MapBlockColor = 'blue' | 'emerald' | 'amber' | 'sky' | 'purple' | 'rose' | 'slate';
 

@@ -15,6 +15,7 @@ import {
 import { mergeProductCategories } from '../shared/bulkProducts.ts';
 import { daysUntilExpiry, formatVND } from '../shared/format.ts';
 import type {
+  BulkUpdateProductsPatch,
   Customer,
   Order,
   ProductWithDetails,
@@ -726,10 +727,14 @@ export function App() {
                       await loadAll();
                       showToast(`Đã xóa ${res.deleted} sản phẩm đã chọn.`);
                     }}
-                    onBulkUpdate={async (ids, patch) => {
+                    onBulkUpdate={async (ids: string[], patch: BulkUpdateProductsPatch) => {
                       const res = await api.bulkUpdateProducts(ids, patch);
                       await loadAll();
-                      showToast(`Đã cập nhật ${res.updated} sản phẩm đã chọn.`);
+                      if (patch.price_adjustment) {
+                        showToast(`Đã cập nhật giá cho ${res.updated} sản phẩm đã chọn.`);
+                      } else {
+                        showToast(`Đã cập nhật ${res.updated} sản phẩm đã chọn.`);
+                      }
                     }}
                     onStockIn={async (id, input) => {
                       await api.stockIn(id, input);

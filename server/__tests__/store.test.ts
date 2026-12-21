@@ -9,6 +9,7 @@ import {
   isValidRetailBarcode,
 } from '../../shared/barcode.ts';
 import {
+  computeAdjustedPrice,
   computeMarkupSellPrice,
   parseBulkPasteText,
 } from '../../shared/bulkProducts.ts';
@@ -350,6 +351,137 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     products = await getProductsWithDetails();
     expect(products.some((p) => p.id === 'prod_01')).toBe(false);
     expect(products.some((p) => p.id === 'prod_02')).toBe(false);
+  });
+
+  it('computes adjusted prices across rounding steps, signs, and zero/negative edge cases', () => {
+    expect(computeAdjustedPrice(12000, 10, 500)).toBe(13000);
+    expect(computeAdjustedPrice(12500, 10, 500)).toBe(14000);
+    expect(computeAdjustedPrice(12345, 10, 1000)).toBe(14000);
+    expect(computeAdjustedPrice(12345, 10, 100)).toBe(13600);
+    expect(computeAdjustedPrice(12345, 10, 1)).toBe(13580);
+    expect(computeAdjustedPrice(10000, -15, 500)).toBe(8500);
+    expect(computeAdjustedPrice(200, -80, 500)).toBe(500);
+    expect(computeAdjustedPrice(0, 10, 500)).toBe(0);
+    expect(computeAdjustedPrice(-1000, 10, 500)).toBe(0);
+    expect(computeAdjustedPrice(10000, -100, 500)).toBe(0);
+    expect(computeAdjustedPrice(10000, Number.NaN, 500)).toBe(0);
+  });
+
+  it('bulk adjusts prices by percentage across sell_price, cost_price, both, sell_from_cost, and units', async () => {
+    const before = await getProductsWithDetails();
+    const p1Before = before.find((p) => p.id === 'prod_01')!;
+    const p2Before = before.find((p) => p.id === 'prod_02')!;
+    expect(p1Before.units.length).toBeGreaterThan(0);
+
+    // 1. +10% on sell_price with rounding 500 and include_units: true
+    const sellAdj = await bulkUpdateProducts(['prod_01'], {
+      price_adjustment: {
+        target: 'sell_price',
+        percent: 10,
+        rounding: 500,
+        include_units: true,
+      },
+    });
+    expect(sellAdj.updated).toBe(1);
+
+    let after = await getProductsWithDetails();
+    let p1After = after.find((p) => p.id === 'prod_01')!;
+    expect(p1After.sell_price).toBe(computeAdjustedPrice(p1Before.sell_price, 10, 500));
+    expect(p1After.cost_price).toBe(p1Before.cost_price);
+    for (const uBefore of p1Before.units) {
+      const uAfter = p1After.units.find((u) => u.id === uBefore.id)!;
+      expect(uAfter.sell_price).toBe(computeAdjustedPrice(uBefore.sell_price, 10, 500));
+    }
+
+    // 2. -10% on sell_price with include_units: false keeps unit sell_price untouched
+    const p1SellBeforeNeg = p1After.sell_price;
+    const p1UnitsBeforeNeg = p1After.units.map((u) => ({ id: u.id, sell_price: u.sell_price }));
+    await bulkUpdateProducts(['prod_01'], {
+      price_adjustment: {
+        target: 'sell_price',
+        percent: -10,
+        rounding: 500,
+        include_units: false,
+      },
+    });
+    after = await getProductsWithDetails();
+    p1After = after.find((p) => p.id === 'prod_01')!;
+    expect(p1After.sell_price).toBe(computeAdjustedPrice(p1SellBeforeNeg, -10, 500));
+    for (const uBefore of p1UnitsBeforeNeg) {
+      const uAfter = p1After.units.find((u) => u.id === uBefore.id)!;
+      expect(uAfter.sell_price).toBe(uBefore.sell_price);
+    }
+
+    // 3. 'both' scales both cost_price and sell_price
+    await bulkUpdateProducts(['prod_02'], {
+      price_adjustment: {
+        target: 'both',
+        percent: 20,
+        rounding: 500,
+        include_units: true,
+      },
+    });
+    after = await getProductsWithDetails();
+    const p2After = after.find((p) => p.id === 'prod_02')!;
+    expect(p2After.cost_price).toBe(computeAdjustedPrice(p2Before.cost_price, 20, 500));
+    expect(p2After.sell_price).toBe(computeAdjustedPrice(p2Before.sell_price, 20, 500));
+    for (const uBefore of p2Before.units) {
+      const uAfter = p2After.units.find((u) => u.id === uBefore.id)!;
+      expect(uAfter.sell_price).toBe(computeAdjustedPrice(uBefore.sell_price, 20, 500));
+    }
+
+    // 4. 'sell_from_cost' updates base & unit sell_price from cost_price and preserves zero-cost product
+    const zeroCost = await createProduct({
+      name: 'Hàng chưa có giá vốn',
+      category: 'Khác',
+      base_unit: 'Gói',
+      cost_price: 0,
+      sell_price: 15000,
+      current_stock: 10,
+      min_stock: 2,
+      is_quick_access: false,
+      allow_decimal: false,
+      units: [{ unit_name: 'Lốc 5', conversion_rate: 5, sell_price: 70000 }],
+    });
+
+    await bulkUpdateProducts(['prod_01', zeroCost.id], {
+      price_adjustment: {
+        target: 'sell_from_cost',
+        percent: 25,
+        rounding: 500,
+        include_units: true,
+      },
+    });
+
+    after = await getProductsWithDetails();
+    p1After = after.find((p) => p.id === 'prod_01')!;
+    const zeroCostAfter = after.find((p) => p.id === zeroCost.id)!;
+
+    expect(p1After.sell_price).toBe(computeAdjustedPrice(p1After.cost_price, 25, 500));
+    for (const uAfter of p1After.units) {
+      expect(uAfter.sell_price).toBe(
+        computeAdjustedPrice(p1After.cost_price * uAfter.conversion_rate, 25, 500)
+      );
+    }
+    expect(zeroCostAfter.sell_price).toBe(15000);
+    expect(zeroCostAfter.units[0].sell_price).toBe(70000);
+
+    // 5. Invalid percentages throw errors
+    await expect(
+      bulkUpdateProducts(['prod_01'], {
+        price_adjustment: { target: 'sell_price', percent: -100, rounding: 500 },
+      })
+    ).rejects.toThrow();
+    await expect(
+      bulkUpdateProducts(['prod_01'], {
+        price_adjustment: { target: 'sell_price', percent: Number.NaN, rounding: 500 },
+      })
+    ).rejects.toThrow();
+    await expect(
+      bulkUpdateProducts(['prod_01'], {
+        price_adjustment: { target: 'sell_from_cost', percent: -5, rounding: 500 },
+      })
+    ).rejects.toThrow();
   });
 
   it('deletes a customer and clears their debt transactions from CSV', async () => {

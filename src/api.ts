@@ -2,6 +2,7 @@ import type {
   AiProvider,
   BarcodeLookupResult,
   BulkCreateProductsResult,
+  BulkUpdateProductsPatch,
   CreateMapBlockInput,
   CreateOrderInput,
   CreatePlacementInput,
@@ -412,10 +413,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
-  bulkUpdateProducts: (
-    ids: string[],
-    patch: { category?: string; is_quick_access?: boolean }
-  ) =>
+  bulkUpdateProducts: (ids: string[], patch: BulkUpdateProductsPatch) =>
     request<{ ok: boolean; updated: number }>('/api/products/bulk-update', {
       method: 'POST',
       body: JSON.stringify({ ids, ...patch }),

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { normalizeCategoryList } from '../shared/bulkProducts.ts';
+import { computeAdjustedPrice, normalizeCategoryList } from '../shared/bulkProducts.ts';
 import {
   addDaysToDateStr,
   daysUntilExpiry,
@@ -17,6 +17,9 @@ import type {
   Batch,
   BatchAllocation,
   BulkCreateProductsResult,
+  BulkPriceRounding,
+  BulkPriceTarget,
+  BulkUpdateProductsPatch,
   CreateMapBlockInput,
   CreateOrderInput,
   CreatePlacementInput,
@@ -1595,9 +1598,17 @@ export async function deleteProductImage(productId: string): Promise<ProductWith
   return product;
 }
 
+const VALID_BULK_PRICE_TARGETS = new Set<BulkPriceTarget>([
+  'sell_price',
+  'cost_price',
+  'both',
+  'sell_from_cost',
+]);
+const VALID_BULK_PRICE_ROUNDINGS = new Set<BulkPriceRounding>([1, 100, 500, 1000]);
+
 export async function bulkUpdateProducts(
   productIds: string[],
-  patch: { category?: string; is_quick_access?: boolean }
+  patch: BulkUpdateProductsPatch
 ): Promise<{ updated: number }> {
   await ensureInitialized();
   const db = getDb();
@@ -1605,6 +1616,43 @@ export async function bulkUpdateProducts(
     const uniqueIds = Array.from(new Set(productIds.filter(Boolean)));
     if (uniqueIds.length === 0) {
       throw new Error('Chưa chọn sản phẩm nào để cập nhật.');
+    }
+
+    let adjConfig: {
+      target: BulkPriceTarget;
+      percent: number;
+      rounding: BulkPriceRounding;
+      includeUnits: boolean;
+    } | null = null;
+
+    if (patch.price_adjustment !== undefined) {
+      const adj = patch.price_adjustment;
+      if (!adj || typeof adj !== 'object') {
+        throw new Error('Thông tin điều chỉnh giá không hợp lệ.');
+      }
+      if (!VALID_BULK_PRICE_TARGETS.has(adj.target)) {
+        throw new Error('Loại giá cần điều chỉnh không hợp lệ.');
+      }
+      if (typeof adj.percent !== 'number' || !Number.isFinite(adj.percent)) {
+        throw new Error('Phần trăm điều chỉnh giá không hợp lệ.');
+      }
+      if (adj.target === 'sell_from_cost') {
+        if (adj.percent < 0 || adj.percent > 1000) {
+          throw new Error('Tỷ lệ lợi nhuận % phải nằm trong khoảng từ 0% đến 1000%.');
+        }
+      } else if (adj.percent < -99 || adj.percent > 1000) {
+        throw new Error('Phần trăm điều chỉnh giá phải nằm trong khoảng từ -99% đến 1000%.');
+      }
+      const rounding: BulkPriceRounding = adj.rounding === undefined ? 500 : adj.rounding;
+      if (!VALID_BULK_PRICE_ROUNDINGS.has(rounding)) {
+        throw new Error('Mức làm tròn giá không hợp lệ. Chỉ hỗ trợ 1, 100, 500 hoặc 1.000 ₫.');
+      }
+      adjConfig = {
+        target: adj.target,
+        percent: adj.percent,
+        rounding,
+        includeUnits: adj.include_units !== false,
+      };
     }
 
     const placeholders = uniqueIds.map(() => '?').join(', ');
@@ -1617,9 +1665,10 @@ export async function bulkUpdateProducts(
     }
 
     const products = parseProducts(existingRows);
+    const productById = new Map<string, Product>();
     const now = new Date().toISOString();
     const stmt = db.prepare(
-      'UPDATE products SET category = ?, is_quick_access = ?, updated_at = ? WHERE id = ?'
+      'UPDATE products SET category = ?, is_quick_access = ?, cost_price = ?, sell_price = ?, updated_at = ? WHERE id = ?'
     );
 
     let updated = 0;
@@ -1630,9 +1679,64 @@ export async function bulkUpdateProducts(
       if (typeof patch.is_quick_access === 'boolean') {
         p.is_quick_access = patch.is_quick_access;
       }
+      if (adjConfig) {
+        const { target, percent, rounding } = adjConfig;
+        if (target === 'sell_price') {
+          if (p.sell_price > 0) {
+            p.sell_price = computeAdjustedPrice(p.sell_price, percent, rounding);
+          }
+        } else if (target === 'cost_price') {
+          if (p.cost_price > 0) {
+            p.cost_price = computeAdjustedPrice(p.cost_price, percent, rounding);
+          }
+        } else if (target === 'both') {
+          if (p.cost_price > 0) {
+            p.cost_price = computeAdjustedPrice(p.cost_price, percent, rounding);
+          }
+          if (p.sell_price > 0) {
+            p.sell_price = computeAdjustedPrice(p.sell_price, percent, rounding);
+          }
+        } else if (target === 'sell_from_cost') {
+          if (p.cost_price > 0) {
+            p.sell_price = computeAdjustedPrice(p.cost_price, percent, rounding);
+          }
+        }
+      }
       p.updated_at = now;
-      stmt.run(p.category, p.is_quick_access ? 1 : 0, p.updated_at, p.id);
+      stmt.run(p.category, p.is_quick_access ? 1 : 0, p.cost_price, p.sell_price, p.updated_at, p.id);
+      productById.set(p.id, p);
       updated++;
+    }
+
+    if (adjConfig && adjConfig.includeUnits && adjConfig.target !== 'cost_price') {
+      const matchedIds = Array.from(productById.keys());
+      const unitPlaceholders = matchedIds.map(() => '?').join(', ');
+      const unitRows = db
+        .prepare(`SELECT * FROM product_units WHERE product_id IN (${unitPlaceholders})`)
+        .all(...matchedIds) as Record<string, unknown>[];
+      const units = parseUnits(unitRows);
+      const updateUnitStmt = db.prepare('UPDATE product_units SET sell_price = ? WHERE id = ?');
+      const { target, percent, rounding } = adjConfig;
+
+      for (const u of units) {
+        const p = productById.get(u.product_id);
+        if (!p) continue;
+        if (target === 'sell_price' || target === 'both') {
+          if (u.sell_price > 0) {
+            const nextPrice = computeAdjustedPrice(u.sell_price, percent, rounding);
+            updateUnitStmt.run(nextPrice, u.id);
+          }
+        } else if (target === 'sell_from_cost') {
+          if (p.cost_price > 0) {
+            const nextPrice = computeAdjustedPrice(
+              p.cost_price * u.conversion_rate,
+              percent,
+              rounding
+            );
+            updateUnitStmt.run(nextPrice, u.id);
+          }
+        }
+      }
     }
 
     return { updated };

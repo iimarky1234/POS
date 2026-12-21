@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
-import type { HealthResponse } from '../shared/types.ts';
+import type { BulkUpdateProductsPatch, HealthResponse } from '../shared/types.ts';
 import { lookupBarcode, testAiBarcodeLookup } from './barcodeLookup.ts';
 import { isTokenValid, resolveAccessToken } from './env.ts';
 import { broadcastSyncEvent, closeAllSseClients, registerSseClient } from './events.ts';
@@ -268,10 +268,13 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
   app.post('/api/products/bulk-update', async (req, res) => {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
-      const patch: { category?: string; is_quick_access?: boolean } = {};
+      const patch: BulkUpdateProductsPatch = {};
       if (typeof req.body?.category === 'string') patch.category = req.body.category;
       if (typeof req.body?.is_quick_access === 'boolean') {
         patch.is_quick_access = req.body.is_quick_access;
+      }
+      if (req.body?.price_adjustment && typeof req.body.price_adjustment === 'object') {
+        patch.price_adjustment = req.body.price_adjustment;
       }
       const result = await bulkUpdateProducts(ids, patch);
       broadcastSyncEvent('products', getClientId(req));
