@@ -315,11 +315,17 @@ export function StoreMapPage({
     const el = canvasContainerRef.current;
     if (!el) return;
     const w = el.clientWidth;
-    const h = el.clientHeight;
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+    const parentH = el.parentElement?.clientHeight || 0;
+    const h =
+      isNarrow && parentH > 0
+        ? Math.max(220, Math.round(parentH * 0.48))
+        : el.clientHeight;
     if (w <= 0 || h <= 0) return;
+    const pad = typeof window !== 'undefined' && window.innerWidth < 640 ? 20 : 36;
     const rawZoom = Math.min(
-      (w - 20) / (storeMap.config.cols * BASE_CELL),
-      (h - 20) / (storeMap.config.rows * BASE_CELL)
+      (w - pad) / (storeMap.config.cols * BASE_CELL),
+      (h - pad) / (storeMap.config.rows * BASE_CELL)
     );
     const nextZoom = Math.round(clamp(rawZoom, MIN_ZOOM, 1.0) * 100) / 100;
     setZoom(nextZoom);
@@ -328,7 +334,7 @@ export function StoreMapPage({
   const hasBlocks = storeMap.blocks.length > 0;
   useEffect(() => {
     if (!hasBlocks) return;
-    if (typeof window === 'undefined' || window.innerWidth >= 640) return;
+    if (typeof window === 'undefined' || window.innerWidth >= 768) return;
     const raf = window.requestAnimationFrame(() => {
       fitToScreen();
     });
@@ -618,7 +624,7 @@ export function StoreMapPage({
         ...storeMap,
         blocks: [...storeMap.blocks, created],
       });
-      setSelectedBlockId(created.id);
+      openBlock(created.id, 'properties');
       onToast(`Đã thêm ${created.name}.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Không thể thêm khối mới.');
@@ -771,135 +777,141 @@ export function StoreMapPage({
   const canvasHeight = storeMap.config.rows * cellPx;
 
   return (
-    <div className="flex h-[calc(100dvh-7.5rem)] min-h-[420px] w-full flex-col gap-2 sm:gap-2.5 lg:h-[calc(100vh-5.25rem)]">
+    <div className="flex flex-1 min-h-0 w-full flex-col gap-1.5 sm:gap-2.5">
       {/* Top Toolbar */}
-      <div className="pos-card shrink-0 rounded-2xl p-2 sm:p-3 space-y-2 sm:space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
-          {/* Search Product on Map */}
-          <div ref={searchBoxRef} className="relative min-w-0 w-full sm:w-auto sm:min-w-[14rem] sm:flex-1 sm:max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onFocus={() => setSearchOpen(true)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setSearchOpen(true);
-              }}
-              placeholder="Tìm sản phẩm trên sơ đồ (không dấu)..."
-              className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-8 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSearchOpen(false);
+      <div className="pos-card shrink-0 rounded-2xl p-2 sm:p-2.5 space-y-1.5 sm:space-y-2">
+        <div className="flex flex-col gap-1.5 sm:gap-2 xl:flex-row xl:items-center xl:justify-between">
+          {/* Row 1: Search Product + Unplaced */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 xl:flex-1">
+            <div ref={searchBoxRef} className="relative min-w-0 flex-1 sm:max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
                 }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+                placeholder="Tìm sản phẩm trên sơ đồ..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-1.5 sm:py-2 pl-9 pr-8 text-xs sm:text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
 
-            {searchOpen && (
-              <div className="pos-scroll absolute left-0 right-0 top-full z-40 mt-1.5 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                {searchResults.length === 0 ? (
-                  <div className="px-3 py-4 text-center text-xs font-semibold text-slate-500">
-                    Không tìm thấy sản phẩm phù hợp
-                  </div>
-                ) : (
-                  searchResults.map((p) => {
-                    const locs = locationsByProduct.get(p.id) || [];
-                    const imgSrc = resolveAssetUrl(p.image_url);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => handleSelectSearchProduct(p)}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-blue-50"
-                      >
-                        {imgSrc ? (
-                          <img
-                            src={imgSrc}
-                            alt={p.name}
-                            className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-cover"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
-                            <Package className="h-4 w-4" />
+              {searchOpen && (
+                <div className="pos-scroll absolute left-0 right-0 top-full z-40 mt-1.5 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                  {searchResults.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-xs font-semibold text-slate-500">
+                      Không tìm thấy sản phẩm phù hợp
+                    </div>
+                  ) : (
+                    searchResults.map((p) => {
+                      const locs = locationsByProduct.get(p.id) || [];
+                      const imgSrc = resolveAssetUrl(p.image_url);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectSearchProduct(p)}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-blue-50"
+                        >
+                          {imgSrc ? (
+                            <img
+                              src={imgSrc}
+                              alt={p.name}
+                              className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 object-cover"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-400">
+                              <Package className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-bold text-slate-900">
+                              {p.name}
+                            </div>
+                            <div className="text-xs font-bold text-blue-700 tabular-nums">
+                              {formatVND(p.sell_price)}
+                            </div>
                           </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold text-slate-900">
-                            {p.name}
-                          </div>
-                          <div className="text-xs font-bold text-blue-700 tabular-nums">
-                            {formatVND(p.sell_price)}
-                          </div>
-                        </div>
-                        {locs.length > 0 ? (
-                          <span className="shrink-0 rounded-md bg-blue-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-800">
-                            {locs[0].blockCode} • T{locs[0].tier}
-                            {locs.length > 1 ? ` +${locs.length - 1}` : ''}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-bold text-slate-500">
-                            Chưa xếp
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Mode Toggle + Unplaced Button + Zoom */}
-          <div className="flex w-full sm:w-auto flex-wrap items-center gap-1.5 sm:gap-2">
-            <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setMode('view')}
-                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
-                  mode === 'view'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                }`}
-              >
-                <Eye className="h-3.5 w-3.5" />
-                Xem &amp; Xếp hàng
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('edit')}
-                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
-                  mode === 'edit'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                }`}
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-                Sửa sơ đồ
-              </button>
+                          {locs.length > 0 ? (
+                            <span className="shrink-0 rounded-md bg-blue-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-800">
+                              {locs[0].blockCode} • T{locs[0].tier}
+                              {locs.length > 1 ? ` +${locs.length - 1}` : ''}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-bold text-slate-500">
+                              Chưa xếp
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
 
             <button
               type="button"
               onClick={() => setUnplacedModalOpen(true)}
-              className={`flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2 sm:px-3 py-1.5 text-xs font-extrabold transition ${
+              title="Sản phẩm chưa xếp kệ"
+              className={`shrink-0 flex items-center gap-1 sm:gap-1.5 rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs font-extrabold transition ${
                 totalUnplacedCount > 0
                   ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
               <Package className="h-3.5 w-3.5" />
-              <span>Chưa xếp ({totalUnplacedCount})</span>
+              <span className="hidden sm:inline">Chưa xếp</span>
+              <span className="tabular-nums">({totalUnplacedCount})</span>
             </button>
+          </div>
 
-            <div className="flex items-center rounded-xl border border-slate-200 bg-white px-0.5 sm:px-1 py-0.5">
+          {/* Row 2: Mode Toggle + Zoom Bar */}
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2 xl:shrink-0">
+            <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setMode('view')}
+                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-extrabold transition ${
+                  mode === 'view'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span className="sm:hidden">Xem</span>
+                <span className="hidden sm:inline">Xem &amp; Xếp hàng</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('edit')}
+                className={`flex items-center gap-1 sm:gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-extrabold transition ${
+                  mode === 'edit'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span className="sm:hidden">Sửa</span>
+                <span className="hidden sm:inline">Sửa sơ đồ</span>
+              </button>
+            </div>
+
+            <div className="flex items-center rounded-xl border border-slate-200 bg-white px-0.5 py-0.5">
               <button
                 type="button"
                 onClick={() =>
@@ -913,7 +925,7 @@ export function StoreMapPage({
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[2.75rem] sm:min-w-[3rem] text-center text-xs font-extrabold text-slate-700 tabular-nums">
+              <span className="min-w-[2.5rem] sm:min-w-[3rem] text-center text-xs font-extrabold text-slate-700 tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
               <button
@@ -943,30 +955,25 @@ export function StoreMapPage({
           </div>
         </div>
 
-        {/* Edit Mode Palette */}
+        {/* Edit Mode Bar */}
         {mode === 'edit' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs font-bold text-slate-500">Thêm nhanh:</span>
-              {BLOCK_TYPES.map((bt) => {
-                const Icon = bt.icon;
-                return (
-                  <button
-                    key={bt.type}
-                    type="button"
-                    disabled={creatingBlock}
-                    onClick={() => void handleAddBlock(bt.type)}
-                    className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-700 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {bt.label}
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 sm:pt-2">
+            <button
+              type="button"
+              disabled={creatingBlock}
+              onClick={() => void handleAddBlock('shelf')}
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              {creatingBlock ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              Thêm khối
+            </button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs">
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 text-xs sm:px-2">
                 <span className="font-bold text-slate-500">Lưới:</span>
                 <input
                   type="number"
@@ -974,7 +981,7 @@ export function StoreMapPage({
                   max={60}
                   value={gridColsDraft}
                   onChange={(e) => setGridColsDraft(e.target.value)}
-                  className="w-11 rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-bold tabular-nums"
+                  className="w-10 rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-bold tabular-nums sm:w-11"
                 />
                 <span className="text-slate-400">×</span>
                 <input
@@ -983,7 +990,7 @@ export function StoreMapPage({
                   max={40}
                   value={gridRowsDraft}
                   onChange={(e) => setGridRowsDraft(e.target.value)}
-                  className="w-11 rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-bold tabular-nums"
+                  className="w-10 rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-bold tabular-nums sm:w-11"
                 />
                 <button
                   type="button"
@@ -991,7 +998,7 @@ export function StoreMapPage({
                   onClick={() =>
                     void handleApplyGridSize(Number(gridColsDraft), Number(gridRowsDraft))
                   }
-                  className="ml-1 rounded bg-slate-900 px-2 py-0.5 font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                  className="ml-0.5 rounded bg-slate-900 px-2 py-0.5 font-bold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   Lưu
                 </button>
@@ -1019,10 +1026,11 @@ export function StoreMapPage({
                 type="button"
                 disabled={seeding}
                 onClick={() => void handleSeedSample(true)}
-                className="flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 sm:px-2.5"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Tạo lại mẫu
+                <span className="sm:hidden">Mẫu</span>
+                <span className="hidden sm:inline">Tạo lại mẫu</span>
               </button>
             </div>
           </div>
@@ -1123,21 +1131,23 @@ export function StoreMapPage({
         </div>
       ) : (
         <div className="pos-card flex flex-1 min-h-0 w-full flex-col overflow-hidden rounded-2xl">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-1.5 sm:px-4 sm:py-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
-              <span>
-                Mặt bằng ({storeMap.config.cols}×{storeMap.config.rows} ô)
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-1.5 sm:px-4 sm:py-2">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 truncate text-[0.6875rem] sm:text-xs font-bold text-slate-600">
+              <span className="shrink-0 tabular-nums">
+                <span className="hidden sm:inline">Mặt bằng (</span>
+                {storeMap.config.cols}×{storeMap.config.rows}
+                <span className="hidden sm:inline"> ô)</span>
               </span>
-              <span className="text-slate-300">•</span>
-              <span>{storeMap.blocks.length} khối</span>
-              <span className="text-slate-300">•</span>
-              <span>{storeMap.placements.length} lượt xếp</span>
+              <span className="shrink-0 text-slate-300">•</span>
+              <span className="shrink-0">{storeMap.blocks.length} khối</span>
+              <span className="shrink-0 text-slate-300">•</span>
+              <span className="shrink-0">{storeMap.placements.length} lượt xếp</span>
               {mode === 'edit' ? (
-                <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-700">
+                <span className="hidden sm:inline truncate rounded-md bg-blue-50 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-700">
                   Kéo để di chuyển • Kéo góc dưới-phải để đổi kích thước • Bấm khối để sửa thuộc tính
                 </span>
               ) : (
-                <span className="hidden sm:inline rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600">
+                <span className="hidden sm:inline truncate rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-600">
                   Bấm vào kệ hoặc tủ để xem ảnh &amp; sản phẩm theo tầng
                 </span>
               )}
@@ -1149,7 +1159,7 @@ export function StoreMapPage({
                 onClick={() =>
                   openBlock(selectedBlock.id, mode === 'edit' ? 'properties' : 'products')
                 }
-                className="flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-extrabold text-blue-700 hover:bg-blue-100"
+                className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-extrabold text-blue-700 hover:bg-blue-100"
               >
                 <span>Mở {selectedBlock.code}</span>
               </button>
@@ -1158,7 +1168,7 @@ export function StoreMapPage({
 
           <div
             ref={canvasContainerRef}
-            className="pos-scroll flex-1 overflow-auto bg-[#e8edf5] p-2 sm:p-4"
+            className="pos-scroll bg-[#e8edf5] p-2 sm:p-4 overflow-auto shrink-0 max-h-[52%] md:max-h-none md:flex-1 md:min-h-0"
             onClick={() => {
               setSelectedBlockId(null);
               setOpenBlockModal(false);
@@ -1351,6 +1361,85 @@ export function StoreMapPage({
                       </div>
                     )}
                   </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mobile Quick Block Cards */}
+          <div className="flex flex-1 min-h-0 flex-col border-t border-slate-200 bg-white md:hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-slate-50/80 px-2.5 py-1.5">
+              <span className="text-[0.6875rem] font-extrabold text-slate-600">
+                Danh sách khối ({storeMap.blocks.length}) — chạm để mở
+              </span>
+            </div>
+            <div className="pos-scroll grid flex-1 min-h-0 grid-cols-2 gap-1.5 overflow-y-auto p-2 content-start">
+              {storeMap.blocks.map((block) => {
+                const meta = BLOCK_TYPE_MAP.get(block.type) || BLOCK_TYPES[0];
+                const Icon = meta.icon;
+                const theme = BLOCK_COLORS[block.color] || BLOCK_COLORS.blue;
+                const blockPlacements = placementsByBlock.get(block.id) || [];
+                const isSelected = selectedBlockId === block.id;
+                const containsHighlight = Boolean(
+                  activeHighlightId &&
+                    blockPlacements.some((pl) => pl.product_id === activeHighlightId)
+                );
+                const hasAlert = blockPlacements.some((pl) => {
+                  const p = productById.get(pl.product_id);
+                  if (!p) return false;
+                  const d = daysUntilExpiry(p.nearest_expiry_date);
+                  return p.current_stock <= p.min_stock || (d !== null && d <= 30);
+                });
+                const blockImgSrc = resolveAssetUrl(block.image_url);
+
+                return (
+                  <button
+                    key={block.id}
+                    type="button"
+                    onClick={() =>
+                      openBlock(block.id, mode === 'edit' ? 'properties' : 'products')
+                    }
+                    className={`flex flex-col gap-1 rounded-xl border p-2 text-left transition active:scale-[0.99] ${
+                      containsHighlight
+                        ? `${theme.bg} border-blue-500 ring-2 ring-blue-500/40 shadow-xs`
+                        : isSelected
+                          ? `${theme.bg} ${theme.border} ring-1 ring-blue-500`
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[0.625rem] font-extrabold leading-none ${theme.badge}`}
+                        >
+                          <Icon className="h-2.5 w-2.5" />
+                          {block.code}
+                        </span>
+                        {hasAlert && (
+                          <span
+                            title="Có sản phẩm sắp hết hoặc sắp hết hạn"
+                            className="h-2 w-2 shrink-0 rounded-full bg-rose-500"
+                          />
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {blockImgSrc && (
+                          <ImageIcon className="h-3 w-3 text-slate-400" />
+                        )}
+                        {containsHighlight && (
+                          <MapPin className="h-3.5 w-3.5 text-blue-600" />
+                        )}
+                      </div>
+                    </div>
+                    <div className="truncate text-xs font-extrabold text-slate-900">
+                      {block.name}
+                    </div>
+                    <div className="truncate text-[0.6875rem] font-semibold text-slate-500">
+                      {block.tiers > 0
+                        ? `${block.tiers} tầng • ${blockPlacements.length} SP`
+                        : meta.label}
+                    </div>
+                  </button>
                 );
               })}
             </div>
@@ -1939,38 +2028,51 @@ function BlockOverlayModalContent({
   return (
     <>
       {/* Modal Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-extrabold ${theme.badge}`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {block.code}
-            </span>
-            <h3 className="truncate text-base font-extrabold text-slate-900">
-              {block.name}
-            </h3>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-bold text-slate-600">
-              {meta.label}
-            </span>
-            {block.tiers > 0 && (
-              <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-700">
-                {block.tiers} tầng
+      <div className="flex shrink-0 flex-col gap-2.5 border-b border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
+        <div className="flex items-start justify-between gap-2 min-w-0 sm:flex-1">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-extrabold ${theme.badge}`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {block.code}
               </span>
-            )}
-            <span className="text-xs font-semibold text-slate-400">
-              • {placements.length} SP
-            </span>
+              <h3 className="truncate text-base font-extrabold text-slate-900">
+                {block.name}
+              </h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem] font-bold">
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-600">
+                {meta.label}
+              </span>
+              {block.tiers > 0 && (
+                <span className="rounded-md bg-blue-50 px-2 py-0.5 font-extrabold text-blue-700">
+                  {block.tiers} tầng
+                </span>
+              )}
+              <span className="text-xs font-semibold text-slate-400">
+                • {placements.length} SP
+              </span>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            title="Đóng"
+            className="sm:hidden shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+          <div className="grid w-full grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:flex sm:w-auto">
             <button
               type="button"
               onClick={() => onTabChange('products')}
-              className={`rounded-lg px-3 py-1 text-xs font-extrabold transition ${
+              className={`rounded-lg px-3 py-1.5 sm:py-1 text-xs font-extrabold transition ${
                 modalTab === 'products'
                   ? 'bg-white text-blue-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1981,7 +2083,7 @@ function BlockOverlayModalContent({
             <button
               type="button"
               onClick={() => onTabChange('properties')}
-              className={`rounded-lg px-3 py-1 text-xs font-extrabold transition ${
+              className={`rounded-lg px-3 py-1.5 sm:py-1 text-xs font-extrabold transition ${
                 modalTab === 'properties'
                   ? 'bg-white text-blue-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1995,7 +2097,7 @@ function BlockOverlayModalContent({
             type="button"
             onClick={onClose}
             title="Đóng"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="hidden sm:inline-flex shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-5 w-5" />
           </button>

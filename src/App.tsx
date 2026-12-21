@@ -429,7 +429,11 @@ export function App() {
 
   return (
     <>
-      <div className="app-shell flex min-h-screen bg-[#f3f5f9] text-slate-900">
+      <div
+        className={`app-shell flex bg-[#f3f5f9] text-slate-900 ${
+          activeTab === 'map' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        }`}
+      >
         {/* Desktop Collapsible Left Sidebar */}
         <aside
           className={`hidden lg:flex shrink-0 flex-col bg-slate-900 text-slate-200 border-r border-slate-800 transition-all duration-200 sticky top-0 h-screen ${
@@ -573,7 +577,11 @@ export function App() {
         </aside>
 
         {/* Right Workspace Column */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div
+          className={`flex min-w-0 flex-1 flex-col ${
+            activeTab === 'map' ? 'h-full min-h-0 overflow-hidden' : ''
+          }`}
+        >
           {/* Slim Top Context Bar */}
           <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
             <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:px-4 lg:h-14">
@@ -654,7 +662,7 @@ export function App() {
           <main
             className={
               activeTab === 'map'
-                ? 'flex w-full flex-1 flex-col overflow-hidden p-1.5 pb-[4.25rem] sm:p-2.5 sm:pb-[4.5rem] lg:p-3 lg:pb-3'
+                ? 'flex w-full flex-1 min-h-0 flex-col overflow-hidden p-1.5 pb-[62px] sm:p-2.5 sm:pb-[68px] lg:p-3 lg:pb-3'
                 : activeTab === 'pos'
                   ? 'mx-auto w-full max-w-[1680px] flex-1 p-2.5 pb-36 sm:p-4 sm:pb-36 lg:p-4 lg:pb-4'
                   : 'mx-auto w-full max-w-[1680px] flex-1 p-2.5 pb-20 sm:p-4 sm:pb-24 lg:p-4 lg:pb-4'
