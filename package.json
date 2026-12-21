@@ -17,6 +17,7 @@
     "build:client": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
     "build:server": "node scripts/build-server.mjs",
     "build:electron": "node scripts/build-electron.mjs",
+    "prepare:android": "npm run build:client && node scripts/prepare-android.mjs",
     "dist:linux": "npm run build:client && npm run build:electron && node ./node_modules/electron-builder/cli.js --linux AppImage tar.gz --publish never",
     "dist:win": "npm run build:client && npm run build:electron && node ./node_modules/electron-builder/cli.js --win nsis zip --publish never",
     "start": "NODE_ENV=production node dist-server/server.mjs",

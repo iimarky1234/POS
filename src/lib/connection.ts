@@ -66,6 +66,18 @@ export function isElectronFileMode(): boolean {
   return typeof window !== 'undefined' && window.location.protocol === 'file:';
 }
 
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (
+    window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }
+  ).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+export function isStandaloneClientApp(): boolean {
+  return isElectronFileMode() || isCapacitorNative();
+}
+
 export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -74,6 +86,9 @@ export function normalizeServerUrl(raw: string): string {
 }
 
 export function getDefaultServerUrl(): string {
+  if (isStandaloneClientApp()) {
+    return '';
+  }
   if (
     typeof window !== 'undefined' &&
     (window.location.protocol === 'http:' || window.location.protocol === 'https:')

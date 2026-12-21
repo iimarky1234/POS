@@ -1,4 +1,4 @@
-name: Build Desktop (Linux & Windows)
+name: Build Clients (Linux, Windows, Android) & Server
 
 on:
   push:
@@ -99,9 +99,94 @@ jobs:
             release/*.zip
           if-no-files-found: error
 
+  build-android:
+    name: Package Thin Client (android)
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build web client & prepare Android project
+        run: npm run prepare:android
+
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p release
+          chmod +x android/gradlew
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$(pwd)/android/release.jks"
+            trap 'rm -f "$KEYSTORE_PATH"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            (cd android && ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD")
+            RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+            if [ ! -f "$RELEASE_APK" ]; then
+              echo "Error: Signed release APK not found at $RELEASE_APK" >&2
+              exit 1
+            fi
+            cp "$RELEASE_APK" "release/Tap.Hoa.POS-${VERSION}-android.apk"
+          else
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+            if [ ! -f "$DEBUG_APK" ]; then
+              echo "Error: Debug APK not found at $DEBUG_APK" >&2
+              exit 1
+            fi
+            cp "$DEBUG_APK" "release/Tap.Hoa.POS-${VERSION}-android.apk"
+          fi
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tap-hoa-pos-android
+          path: release/*.apk
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build-desktop
+    needs: [build-desktop, build-android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -120,6 +205,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             artifacts/tap-hoa-pos-linux/* \
             artifacts/tap-hoa-pos-windows/* \
+            artifacts/tap-hoa-pos-android/* \
             artifacts/tap-hoa-pos-server/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Tạp Hóa POS ${GITHUB_REF_NAME}" \

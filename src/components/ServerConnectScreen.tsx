@@ -16,7 +16,7 @@ import {
   getDefaultServerUrl,
   getSavedServers,
   getTokenForServer,
-  isElectronFileMode,
+  isStandaloneClientApp,
   normalizeServerUrl,
   removeSavedServer,
   saveConnection,
@@ -42,7 +42,7 @@ export function ServerConnectScreen({
   const resolvedInitialUrl = normalizeServerUrl(initialUrl) || defaultUrl;
   const canCollapseUrl =
     mode === 'screen' &&
-    !isElectronFileMode() &&
+    !isStandaloneClientApp() &&
     Boolean(defaultUrl) &&
     resolvedInitialUrl === defaultUrl;
 
@@ -141,7 +141,7 @@ export function ServerConnectScreen({
               {mode === 'modal' ? 'Kết nối & Chuyển máy chủ POS' : 'Kết nối máy chủ Tạp Hóa POS'}
             </h2>
             <p className="truncate text-xs text-slate-300">
-              {isElectronFileMode()
+              {isStandaloneClientApp()
                 ? 'Ứng dụng máy khách • Kết nối tới máy chủ POS qua mạng LAN'
                 : 'Đăng nhập để đồng bộ bán hàng, kho và sổ nợ theo thời gian thực'}
             </p>

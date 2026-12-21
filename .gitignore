@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-server/
 dist-electron/
+android/
 release/
 data/
 tsconfig.tsbuildinfo
