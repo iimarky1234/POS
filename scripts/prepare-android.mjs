@@ -21,6 +21,40 @@ if (addedAndroid) {
 
 execFileSync(process.execPath, [capBin, 'sync', 'android'], { cwd: root, stdio: 'inherit' });
 
+const iconSourceResDir = path.join(root, 'build', 'android', 'res');
+const androidResDir = path.join(androidDir, 'app', 'src', 'main', 'res');
+let copiedIcons = 0;
+if (fs.existsSync(iconSourceResDir)) {
+  const entries = fs.readdirSync(iconSourceResDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('mipmap-')) continue;
+    const srcDir = path.join(iconSourceResDir, entry.name);
+    const dstDir = path.join(androidResDir, entry.name);
+    fs.mkdirSync(dstDir, { recursive: true });
+    for (const file of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      fs.copyFileSync(path.join(srcDir, file.name), path.join(dstDir, file.name));
+      copiedIcons += 1;
+    }
+  }
+}
+
+const launcherBgPath = path.join(androidResDir, 'values', 'ic_launcher_background.xml');
+fs.mkdirSync(path.dirname(launcherBgPath), { recursive: true });
+const whiteBgXml = `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n`;
+if (fs.existsSync(launcherBgPath)) {
+  const existing = fs.readFileSync(launcherBgPath, 'utf8');
+  const bgColorPattern = /(<color\s+name="ic_launcher_background">)[^<]*(<\/color>)/;
+  const updated = bgColorPattern.test(existing)
+    ? existing.replace(bgColorPattern, '$1#FFFFFF$2')
+    : whiteBgXml;
+  if (updated !== existing) {
+    fs.writeFileSync(launcherBgPath, updated, 'utf8');
+  }
+} else {
+  fs.writeFileSync(launcherBgPath, whiteBgXml, 'utf8');
+}
+
 const manifest = fs.readFileSync(manifestPath, 'utf8');
 let cleartextStatus = 'already present';
 if (!manifest.includes('android:usesCleartextTraffic')) {
@@ -70,5 +104,5 @@ if (patchedGradle !== buildGradle) {
 }
 
 console.log(
-  `[prepare-android] ${addedAndroid ? 'added & synced' : 'synced'} android/ | cleartext=${cleartextStatus} | gradle=${gradleStatus} (versionName="${version}", versionCode=${versionCode})`
+  `[prepare-android] ${addedAndroid ? 'added & synced' : 'synced'} android/ | icons=${copiedIcons} | cleartext=${cleartextStatus} | gradle=${gradleStatus} (versionName="${version}", versionCode=${versionCode})`
 );

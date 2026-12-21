@@ -7,7 +7,6 @@ import {
   KeyRound,
   Loader2,
   Server,
-  ShoppingBag,
   Wifi,
   X,
 } from 'lucide-react';
@@ -133,8 +132,8 @@ export function ServerConnectScreen({
     <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
       <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-6 py-4 text-white">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-            <ShoppingBag className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm">
+            <img src="./icon.png" alt="Tạp Hóa POS" className="h-full w-full object-contain" />
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-lg font-extrabold leading-tight">

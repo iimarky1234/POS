@@ -22,6 +22,7 @@ async function createAppWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'Tạp Hóa POS - Quản Lý Bán Hàng & Kho',
+    icon: path.resolve(__dirname, '..', 'dist', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,

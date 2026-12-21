@@ -1,218 +1,182 @@
-# Tạp Hóa POS
+<img src=".github/icon.png" width="160" alt="Tạp Hóa POS icon" align="left"/>
 
-Ứng dụng **Point of Sale (POS)** và **Quản lý Kho** thiết kế cho cửa hàng tạp hóa / mini-mart tại Việt Nam. Hệ thống chạy theo kiến trúc **Client-Server**, lưu trữ tập trung bằng **SQLite (`pos.db`)**, bảo vệ API bằng mã truy cập (`POS_ACCESS_TOKEN`), và đồng bộ dữ liệu theo thời gian thực qua **Server-Sent Events (SSE)** giữa nhiều quầy thu ngân.
+<div>
+  <h3>Tạp Hóa POS</h3>
+  <p>Point of Sale, FEFO inventory, interactive 2D store layout map &amp; AI-agent API for Vietnamese grocery stores — self-hosted with real-time multi-counter sync.</p>
+  <a href="https://github.com/iimarky1234/POS/releases">
+    <img src="https://img.shields.io/badge/Download-Latest%20Release-2563EB?style=for-the-badge&logo=github" alt="Download Latest Release" height="36">
+  </a>
+</div>
 
----
+<br/><br/>
 
-## Tính năng chính
+<div align="center">
 
-### 1. Bán hàng nhanh (`Bán hàng`)
-- **Hỗ trợ máy quét mã vạch:** Tự động focus ô tìm kiếm (`F2`), quét mã vạch (bao gồm mã vạch riêng cho `Lốc 6`, `Thùng 24`) để cộng vào giỏ hàng.
-- **Tìm kiếm tiếng Việt không dấu:** Gõ `mi tom` để tìm `Mì tôm Hảo Hảo`, gõ `da vien` để tìm `Đá viên tinh khiết`.
-- **Hàng bán lẻ không mã vạch (`Bán nhanh`):** Hỗ trợ nhập số lượng lẻ (`0.5 kg`, `1.5 lít`) hoặc **Bán theo tiền** (nhập `20.000 ₫` để quy đổi ra số kg/lít).
-- **Đa đơn vị tính:** Chuyển đổi nhanh giữa `Lon`, `Lốc 6`, `Thùng 24` ngay trong giỏ hàng và tự động trừ đúng số lượng đơn vị cơ bản khỏi kho.
-- **Đơn chờ:** Giữ nhiều đơn song song (`Đơn 1`, `Đơn 2`, `+ Đơn chờ`) để phục vụ nhiều khách cùng lúc.
-- **Thanh toán linh hoạt (`F9`):**
-  - **Tiền mặt:** Nút chọn nhanh mệnh giá (`10.000 ₫` đến `500.000 ₫`) và tự tính tiền thối lại.
-  - **Chuyển khoản (VietQR):** Tạo mã QR chuẩn **EMVCo NAPAS 247** kèm đúng số tiền và mã hóa đơn (hoạt động offline).
-  - **Ghi nợ:** Ghi nợ toàn bộ hoặc một phần đơn hàng vào Sổ nợ khách quen; hỗ trợ thêm khách mới ngay tại quầy.
-  - **Bán âm kho:** Cảnh báo khi vượt tồn kho nhưng không chặn quầy thanh toán; tự động bù trừ khi nhập hàng mới.
+[![GitHub Downloads](https://img.shields.io/github/downloads/iimarky1234/POS/total?style=flat-square&color=blue)](https://github.com/iimarky1234/POS/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/iimarky1234/POS?style=flat-square&color=2563EB)](https://github.com/iimarky1234/POS/releases)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20Android%20%7C%20Web%20%7C%20Docker-lightgrey?style=flat-square)](#compatibility)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5.0-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#how-to-build)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](#license)
 
-### 2. Quản lý Kho và Hạn sử dụng (`Kho hàng`)
-- **Quản lý lô theo FEFO:** Xuất lô có hạn sử dụng gần nhất trước, tự cập nhật giá vốn bình quân gia quyền khi **Nhập hàng**, và hỗ trợ **Kiểm kho** (hàng hỏng, hết hạn, thất thoát).
-- **Cảnh báo trực quan:** Tô đỏ mặt hàng sắp hết hạn (`<= 30 ngày`) và tô vàng/cam mặt hàng sắp hết hoặc âm kho.
-- **Quét mã vạch tự điền thông tin:** Tra cứu tên, danh mục và đơn vị qua **Open Food Facts**, **Open Beauty Facts**, **Open Products Facts**, **Open Pet Food Facts**, **UPCitemdb**, hoặc cấu hình **AI API Key** (Google Gemini với Google Search / OpenAI-compatible) trong **Cài đặt**.
-- **Thêm nhanh nhiều sản phẩm (`Thêm nhiều SP` / `Shift+F4`):** Bảng nhập kiểu Excel hỗ trợ quét mã vạch liên tục kèm tra tên chạy ngầm, dán từ Excel/Google Sheets, đặt giá trị mặc định, kiểm tra trùng mã vạch, lưu nháp cục bộ, và nút **Nhân bản** trên sản phẩm có sẵn.
-- **Tra giá thị trường:** Mở nhanh tìm kiếm theo tên hoặc mã vạch trên **Bách Hóa Xanh**, **WinMart**, **Co.op Online**, **Shopee**, và **Google VN**.
-- **Nhập và xuất CSV chuẩn Excel:** Tải file mẫu CSV tiếng Việt, nhập hàng loạt (`upsert` hoặc `skip_existing`), và xuất các bảng dữ liệu ra CSV có UTF-8 BOM.
+<br/>
 
-### 3. Sổ nợ, Đơn hàng và Báo cáo
-- **Sổ nợ (`Sổ nợ`):** Theo dõi tổng dư nợ, số điện thoại, lịch sử giao dịch (ghi nợ, thu nợ, hoàn nợ hủy đơn), thu nợ nhanh và xóa khách hàng.
-- **Đơn hàng (`Đơn hàng`):** Xem chi tiết hóa đơn, **In lại K58**, hoặc **Hủy đơn** (tự động hoàn lại đúng lô tồn kho và trừ lại dư nợ khách hàng).
-- **Báo cáo (`Báo cáo`):** Thống kê doanh thu và lợi nhuận ước tính trong ngày, biểu đồ 7 ngày / 30 ngày, mặt hàng bán chạy, và xuất báo cáo CSV.
+<img src=".github/screenshots/hero-pos-desktop.png" width="824" alt="Tạp Hóa POS — Counter Checkout"/>
 
-### 4. In hóa đơn nhiệt K58 (`58mm` / vùng in `48mm`)
-- **In qua trình duyệt (`In trình duyệt (K58)`):** CSS `@media print` tối ưu `@page { size: 58mm auto; margin: 0; }`, bố cục 2 dòng gọn, nền trắng chữ đen `#000`.
+</div>
 
-### 5. Kiến trúc Client-Server và Đồng bộ thời gian thực
-- **Headless Server:** Chạy độc lập bằng Node.js (`>= 22.5.0`) hoặc Docker Compose, phục vụ đồng thời cả giao diện web (`dist/`) và REST/SSE API (`/api/*`).
-- **Xác thực fail-closed:** Server từ chối khởi động nếu thiếu `POS_ACCESS_TOKEN`. Mọi route `/api/*` (trừ `/api/health` và `/api/auth/verify`) đều yêu cầu `Authorization: Bearer <token>`.
-- **Đồng bộ tức thì qua SSE (`/api/events`):** Khi một máy tạo đơn, nhập hàng, hoặc sửa công nợ, các trình duyệt và ứng dụng desktop khác đang kết nối sẽ nhận sự kiện `sync` và tự cập nhật.
-- **Thin-Client Desktop (Electron):** Chỉ đóng gói giao diện tĩnh (`dist/index.html`) và kết nối tới địa chỉ server nội bộ hoặc LAN/WAN qua màn hình kết nối (`ServerConnectScreen`).
+<hr>
 
----
+## Download
 
-## Lưu trữ SQLite (`pos.db`) và Di trú dữ liệu CSV cũ
+Grab the latest builds from [GitHub Releases](https://github.com/iimarky1234/POS/releases):
 
-Dữ liệu nghiệp vụ được lưu trong file SQLite `pos.db` (bật WAL mode và transaction nguyên tử) tại thư mục `POS_DATA_DIR` (mặc định `./data`, trong Docker là `/data`), hoặc đường dẫn tùy chỉnh qua `POS_DB_PATH`.
+- **Linux Desktop** (Electron thin client): `.AppImage` and `.tar.gz`
+- **Windows Desktop** (Electron thin client): NSIS installer `.exe` and portable `.zip`
+- **Android** (Capacitor 9 thin client): `Tap.Hoa.POS-<version>-android.apk`
+- **Standalone Server** (Node.js bundle + Docker files): `tap-hoa-pos-server.tar.gz`
 
-- **Khởi tạo lần đầu:** Nếu `pos.db` chưa tồn tại và thư mục dữ liệu trống, server tự động tạo dữ liệu mẫu để dùng thử.
-- **Di trú một lần từ CSV cũ (chỉ đọc):** Nếu `pos.db` chưa tồn tại nhưng thư mục dữ liệu đã có các file `*.csv` từ phiên bản cũ (`products.csv`, `product_units.csv`, `batches.csv`, `stock_logs.csv`, `customers.csv`, `debt_transactions.csv`, `orders.csv`, `order_items.csv`, `settings.csv`), server sẽ tự động nạp toàn bộ dữ liệu đó vào `pos.db` trong một transaction duy nhất mà không chèn thêm dữ liệu mẫu và **giữ nguyên vẹn các file `.csv` cũ trên đĩa**. Các lần khởi động sau chỉ đọc và ghi trên `pos.db`.
-- **Xuất CSV khi cần:** Vẫn có thể xuất từng bảng (`products`, `orders`, `customers`, `stock_logs`, `debt_transactions`, `sales_report`, `products_template`) ra file CSV chuẩn UTF-8 BOM trực tiếp từ giao diện hoặc qua `/api/export/:resource`.
-
-> Không commit thư mục `data/` hoặc file `.env` chứa `POS_ACCESS_TOKEN` và dữ liệu cửa hàng lên repository công khai.
-
----
-
-## Công nghệ sử dụng
-
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Recharts, `qrcode`
-- **Backend:** Node.js `>= 22.5.0` (`node:sqlite`), Express 5, TypeScript (`tsx` khi dev, `esbuild` khi build `dist-server/server.mjs`)
-- **Desktop Thin-Client:** Electron (`electron/main.ts` -> `dist-electron/main.cjs`) + `electron-builder`
-- **Kiểm thử:** Vitest
-
----
-
-## Cấu trúc thư mục
-
-```text
-POS/
-├── shared/
-│   ├── types.ts                # Kiểu dữ liệu dùng chung (Product, Order, Customer, Settings...)
-│   ├── format.ts               # Định dạng VND (25.000 ₫), ngày giờ UTC+7, tìm kiếm không dấu
-│   ├── barcode.ts              # Kiểm tra mã vạch GS1 và độ trễ auto-submit
-│   ├── bulkProducts.ts         # Phân tích dữ liệu dán từ Excel/Sheets và tính giá theo % lời
-│   └── vietqr.ts               # Tạo payload EMVCo NAPAS 247 + CRC-16 cho VietQR
-├── server/
-│   ├── start.ts                # Entrypoint khởi động server độc lập (đọc .env, xử lý SIGINT/SIGTERM)
-│   ├── index.ts                # createPosApp, startPosServer, auth middleware và các route /api/*
-│   ├── env.ts                  # loadEnvFile, resolveAccessToken (fail-closed), isTokenValid
-│   ├── events.ts               # Hub Server-Sent Events (/api/events)
-│   ├── db.ts                   # Kết nối node:sqlite, schema SQL và runInTransaction
-│   ├── store.ts                # Nghiệp vụ FEFO, công nợ, kiểm kho, di trú CSV, import/export
-│   ├── csv.ts                  # Đọc/ghi CSV UTF-8 BOM
-│   ├── seed.ts                 # Dữ liệu mẫu cửa hàng tạp hóa Việt Nam
-│   ├── barcodeLookup.ts        # Tra cứu mã vạch (Open Facts, UPCitemdb, Search/AI)
-│   └── __tests__/              # Bộ test Vitest (store.test.ts, server.test.ts)
-├── electron/
-│   └── main.ts                 # Thin-client Electron tải dist/index.html
-├── scripts/
-│   ├── build-server.mjs        # Bundle server/start.ts -> dist-server/server.mjs
-│   └── build-electron.mjs      # Bundle electron/main.ts -> dist-electron/main.cjs
-├── src/
-│   ├── api.ts                  # Fetch client kèm Bearer token và X-Client-Id
-│   ├── lib/connection.ts       # Lưu địa chỉ server và token kết nối
-│   ├── components/             # ServerConnectScreen, CheckoutModal, ReceiptK58, SettingsModal...
-│   └── pages/                  # PosPage, InventoryPage, DebtPage, OrdersPage, DashboardPage
-├── Dockerfile                  # Multi-stage build node:22-slim
-├── docker-compose.yml          # Triển khai nhanh container pos-server
-├── .env.example                # Mẫu cấu hình biến môi trường
-└── package.json
-```
-
----
-
-## Cài đặt và Chạy ứng dụng
-
-### Yêu cầu hệ thống
-- **Node.js** `>= 22.5.0` (bắt buộc cho `node:sqlite`)
-
-### 1. Cấu hình môi trường (`.env`)
-
-Tạo file `.env` từ mẫu `.env.example` và đặt mã truy cập mạnh cho `POS_ACCESS_TOKEN`:
+Or spin up the self-hosted server in seconds with Docker Compose:
 
 ```bash
 cp .env.example .env
+# Set a strong POS_ACCESS_TOKEN in .env
+docker compose up -d --build
 ```
 
-Nội dung `.env`:
+## Major features
 
-```env
-POS_ACCESS_TOKEN=change-me-strong-passcode
-PORT=3001
-HOST=0.0.0.0
-POS_DATA_DIR=./data
-```
+- **Fast Counter Checkout (`Bán hàng`)** — Focus-locked barcode scanning (`F2`) with GS1 auto-submit, accent-insensitive Vietnamese search (`mi tom` → `Mì tôm Hảo Hảo`), multi-unit switching (`Gói` / `Lốc` / `Thùng`), held order tabs (`+ Đơn chờ`), per-item temporary price overrides, one-off temporary products (`+ SP tạm`, with optional save to catalog), fractional quantities / sell-by-amount for loose goods, negative-stock warnings without blocking sales, and flexible checkout (`F9`) with cash change calculator, offline **VietQR** (EMVCo NAPAS 247), or customer credit.
+- **FEFO Inventory & Bulk Operations (`Kho hàng`)** — Expiry-ordered batches (`FEFO`), weighted-average cost on stock-in, stock adjustment audit logs, custom categories, Excel-style bulk entry (`Shift+F4`) with paste support and duplicate barcode checks, bulk percentage price updates across selected products, product cloning, CSV import/export (UTF-8 BOM), and barcode auto-fill via Open Food / Beauty / Products / Pet Food Facts, UPCitemdb, or optional **Gemini / OpenAI-compatible AI API keys**.
+- **Interactive 2D Store Layout Map (`Sơ đồ`)** — Grid-snapping floor plan editor for shelves, fridges, counters, and storage zones; multi-tier shelves (e.g., `Kệ A → Tầng 1, 2, 3`); per-shelf and per-product photo uploads; full-canvas view with floating block product overlay; and one-click *Find on Map* from inventory and checkout.
+- **Debt Ledger, Orders & Analytics** — Customer credit tracking with quick debt collection, full transaction history, and deletion (`Sổ nợ`); order history with **K58 thermal reprint** and atomic order cancellation / FEFO restock (`Đơn hàng`); daily revenue, estimated FEFO profit, 7-day / 30-day charts, and top-selling products (`Báo cáo`).
+- **Client–Server SQLite & Instant Sync** — Single-file SQLite database (`node:sqlite`, WAL mode, atomic transactions) with fail-closed `POS_ACCESS_TOKEN` auth, real-time **Server-Sent Events (SSE)** push sync across multiple counters (`/api/events`), IndexedDB warm caching + progressive rendering for fast tab switching, and automatic read-only one-time migration from legacy CSV files.
+- **Mobile-First & Accessible UI** — Dedicated phone layout with bottom tab navigation and floating cart bar for Android / mobile browsers, plus **Small / Medium / Large** (`Nhỏ / Vừa / Lớn`) UI scale modes designed for comfortable reading by older shopkeepers.
+- **Interactive AI-Agent API (`/api/docs`)** — Zero-CDN interactive API playground with live `Try It` execution and cURL export, **OpenAPI 3.1** spec (`/api/openapi.json`), LLM quickstart guide (`/api/llms.txt`), compact agent-friendly endpoints (`/api/summary`, `/api/products/search`, filtered `/api/orders`), and hashed scoped API keys (`read` / `read_write`) managed inside `Cài đặt`.
 
-### 2. Chạy bằng Node.js
+### Screenshots
 
-Chế độ phát triển (Frontend Vite `:5173` + Backend `:3001`):
+<div align="center">
+
+<img src=".github/screenshots/store-map-desktop.png" width="392" alt="2D Store Layout Map"/>
+&nbsp;
+<img src=".github/screenshots/inventory-desktop.png" width="392" alt="FEFO Inventory Management"/>
+
+<br/><br/>
+
+<img src=".github/screenshots/dashboard-desktop.png" width="392" alt="Sales & Profit Dashboard"/>
+&nbsp;
+<img src=".github/screenshots/api-docs-desktop.png" width="392" alt="Interactive AI-Agent API Playground"/>
+
+<br/><br/>
+
+<img src=".github/screenshots/mobile-pos.png" width="240" alt="Mobile Counter Checkout"/>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src=".github/screenshots/mobile-map.png" width="240" alt="Mobile 2D Store Map"/>
+
+</div>
+
+## How to install and use
+
+### 1. Run the server
+
+The backend serves both the web UI and the REST/SSE API from a single port (`3001` by default) and requires `POS_ACCESS_TOKEN` to start (fail-closed security).
+
+**Option A — Docker Compose (recommended)**
 
 ```bash
+git clone https://github.com/iimarky1234/POS.git
+cd POS
+cp .env.example .env
+# Edit .env and set POS_ACCESS_TOKEN=<strong-passcode>
+docker compose up -d --build
+```
+
+Data persists in `./data` (mounted to `/data/pos.db` inside the container). A built-in healthcheck polls `GET /api/health`.
+
+**Option B — Node.js (`>= 22.5.0`)**
+
+```bash
+cp .env.example .env
+# Edit .env and set POS_ACCESS_TOKEN=<strong-passcode>
 npm install
-npm run dev
-```
-
-Build và chạy bản production (một cổng duy nhất `http://0.0.0.0:3001`):
-
-```bash
 npm run build
 npm start
 ```
 
-Hoặc chạy trực tiếp bằng `tsx` không qua bundle:
+> **Legacy CSV auto-migration:** On first startup with no `pos.db`, if `POS_DATA_DIR` already contains `.csv` files from an earlier version, the server imports them into `pos.db` in a single read-only transaction without overwriting or deleting your original `.csv` files. Never commit `data/` or `.env` to a public repository.
+
+### 2. Connect clients
+
+- **Web Browser:** Open `http://<server-ip>:3001` on any PC, tablet, or phone on your LAN and sign in with `POS_ACCESS_TOKEN`.
+- **Desktop Thin Client (Linux / Windows):** Launch **Tap Hoa POS**, enter your server URL (e.g., `http://192.168.1.10:3001`) and `POS_ACCESS_TOKEN`, test the connection, and save.
+- **Android APK:** Install `Tap.Hoa.POS-<version>-android.apk`, enter your server URL and token on the connection screen, and start selling with instant SSE sync.
+
+### 3. Connect an AI agent
+
+1. Open **`Cài đặt`** (as admin using `POS_ACCESS_TOKEN`) and create a scoped API key (`read` or `read_write`).
+2. Share **`http://<server-ip>:3001/api/llms.txt`** (concise agent prompt) or **`/api/openapi.json`** (OpenAPI 3.1) with your AI assistant.
+3. Test endpoints interactively at **`http://<server-ip>:3001/api/docs`**. Scoped keys cannot access admin routes (`/api/settings`, `/api/keys`, `/api/bootstrap`, `/api/data/reset`).
+
+### 4. K58 thermal printing & keyboard shortcuts
+
+**Xprinter XP-58 (Windows Chrome / Edge):**
+1. Install the Xprinter XP-58 driver and set paper size to **`58(48) x 3276mm`**.
+2. On first print, choose `XP-58`, **Margins:** `None`, **Scale:** `100%`, and disable **Headers and footers**.
+3. For one-click printing, launch Chrome with `--kiosk-printing http://localhost:3001`.
+
+**Keyboard shortcuts:**
+- `F2` — Focus search / barcode scanner input (`Bán hàng`)
+- `F9` — Open checkout modal (`Bán hàng`)
+- `F4` — Open *Add new product* modal (`Kho hàng`)
+- `Shift+F4` — Open Excel-style *Bulk add products* view (`Kho hàng`)
+- `Enter` — Look up product details from barcode input
+
+## Compatibility
+
+| Target | Requirements | Notes |
+| --- | --- | --- |
+| **Server** | Node.js `>= 22.5.0` or Docker | Single-port HTTP + SSE + SQLite (`node:sqlite`, WAL mode) |
+| **Linux Desktop** | `.AppImage` / `.tar.gz` | Pure Electron thin client connecting to your server |
+| **Windows Desktop** | Windows 10/11 (`.exe` / `.zip`) | Pure Electron thin client + K58 browser printing |
+| **Android** | APK (`Capacitor 9`) | Dedicated mobile UI with bottom navigation & floating cart |
+| **Web Browser** | Modern Chromium / Firefox / Safari | Desktop & responsive phone UI, IndexedDB warm cache |
+
+## How to build
+
+**Prerequisites:**
+- **Node.js** `>= 22.5.0` (for `node:sqlite`)
+- **Node.js** `24+` and **Java 21** + Android SDK (for Capacitor 9 Android builds)
 
 ```bash
-npm run start:server
-```
+# Install dependencies
+npm install
 
-### 3. Chạy bằng Docker Compose
+# Run dev mode (Vite :5173 + Express/TSX :3001)
+npm run dev
 
-```bash
-cp .env.example .env
-# Chỉnh sửa POS_ACCESS_TOKEN trong .env trước khi khởi động
-docker compose up -d --build
-```
-
-Server chạy tại `http://<ip-may-chu>:3001`, dữ liệu `pos.db` được lưu bền vững trong `./data` trên máy chủ (mount vào `/data` trong container) và có healthcheck tự động qua `GET /api/health`.
-
-### 4. Kết nối từ Trình duyệt hoặc Ứng dụng Desktop (Thin Client)
-
-- **Qua trình duyệt:** Mở `http://<ip-may-chu>:3001` trên máy tính, máy POS hoặc máy tính bảng trong mạng LAN, nhập `POS_ACCESS_TOKEN` để xác thực và sử dụng.
-- **Qua ứng dụng Desktop Electron (`.AppImage`, `.exe`):** Mở ứng dụng **Tap Hoa POS**, nhập địa chỉ máy chủ (ví dụ `http://192.168.1.10:3001`) và `POS_ACCESS_TOKEN`, bấm kiểm tra kết nối và lưu để sử dụng nhiều quầy đồng thời.
-
----
-
-## Kiểm thử, Build và Đóng gói
-
-Chạy toàn bộ unit test và integration test (Vitest):
-
-```bash
+# Run Vitest unit & integration test suite
 npm test
-```
 
-Build giao diện web (`dist/`) và server production (`dist-server/server.mjs`):
-
-```bash
+# Build web client (dist/) and production server (dist-server/server.mjs)
 npm run build
+
+# Build Electron thin-client packages
+npm run build:electron
+npm run dist:linux        # AppImage + tar.gz
+npm run dist:win          # NSIS exe + zip
+
+# Prepare Capacitor Android project
+npm run prepare:android
 ```
 
-Build riêng từng phần hoặc đóng gói Electron Thin Client:
+GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) runs tests, builds the web client, server tarball, Linux/Windows Electron thin clients, and Android APK automatically on pushes and publishes all artifacts on `v*` tags.
 
-```bash
-npm run build:client     # tsc -b + vite build -> dist/
-npm run build:server     # esbuild -> dist-server/server.mjs
-npm run build:electron   # esbuild -> dist-electron/main.cjs
-npm run dist:linux       # Đóng gói Linux AppImage + tar.gz
-npm run dist:win         # Đóng gói Windows NSIS exe + zip
-```
+## Tech stack
 
-Workflow GitHub Actions ([.github/workflows/build.yml](.github/workflows/build.yml)) tự động chạy `npm test`, `npm run build`, `npm run build:electron`, đóng gói gói server độc lập `tap-hoa-pos-server.tar.gz` cùng bộ cài thin-client Linux/Windows, và phát hành lên GitHub Release khi push tag `v*`.
-
----
-
-## Hướng dẫn cấu hình máy in nhiệt K58 (Xprinter XP-58) trên Windows (Chrome / Edge)
-
-1. Cài **Driver Xprinter XP-58**, trong **Printing Preferences** chọn khổ giấy cuộn **`58(48) x 3276mm`** (đặt làm máy in mặc định).
-2. Khi in lần đầu từ nút **In trình duyệt (K58)**: chọn `XP-58`, **Margins:** `None`, **Scale:** `100%`, và **bỏ chọn** `Headers and footers`.
-3. Để in 1 chạm không hiện hộp thoại in, tạo shortcut Chrome với cờ `--kiosk-printing`:
-   ```text
-   "C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk-printing http://localhost:3001
-   ```
-
----
-
-## Phím tắt
-
-- **Tại quầy (`Bán hàng`):**
-  - **`F2`:** Focus ngay vào ô tìm kiếm / quét mã vạch
-  - **`F9`:** Mở hộp thoại Thanh toán đơn hàng hiện tại
-- **Tại kho (`Kho hàng`):**
-  - **`F4`:** Mở nhanh bảng **Thêm sản phẩm mới**
-  - **`Shift+F4`:** Mở màn hình **Thêm nhanh nhiều sản phẩm**
-  - **`Enter`** *(trong ô mã vạch)*: Tự động tra cứu thông tin sản phẩm từ mã vạch
-
----
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Recharts, `qrcode`
+- **Backend:** Node.js `>= 22.5.0` (`node:sqlite`), Express 5, Server-Sent Events (SSE), `esbuild`, `tsx`
+- **Desktop & Mobile Clients:** Electron + `electron-builder`, Capacitor 9 (Android)
+- **Testing:** Vitest
 
 ## License
 

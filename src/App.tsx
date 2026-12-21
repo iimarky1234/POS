@@ -489,8 +489,8 @@ export function App() {
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-                <ShoppingBag className="h-5 w-5" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm">
+                <img src="./icon.png" alt="Tạp Hóa POS" className="h-full w-full object-contain" />
               </div>
               {!sidebarCollapsed && (
                 <div className="min-w-0">
@@ -628,8 +628,8 @@ export function App() {
           <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
             <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:px-4 lg:h-14">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <div className="flex lg:hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-                  <ShoppingBag className="h-4 w-4" />
+                <div className="flex lg:hidden h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white border border-slate-200 shadow-sm">
+                  <img src="./icon.png" alt="Tạp Hóa POS" className="h-full w-full object-contain" />
                 </div>
                 <div className="min-w-0">
                   <h1 className="truncate text-sm sm:text-base font-extrabold leading-tight text-slate-900">
