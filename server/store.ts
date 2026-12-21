@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { computeAdjustedPrice, normalizeCategoryList } from '../shared/bulkProducts.ts';
+import {
+  computeAdjustedPrice,
+  mergeProductCategories,
+  normalizeCategoryList,
+} from '../shared/bulkProducts.ts';
 import {
   addDaysToDateStr,
   daysUntilExpiry,
@@ -14,12 +18,16 @@ import {
   roundVND,
 } from '../shared/format.ts';
 import type {
+  AgentStoreSummary,
+  ApiKeyRecord,
+  ApiKeyScope,
   Batch,
   BatchAllocation,
   BulkCreateProductsResult,
   BulkPriceRounding,
   BulkPriceTarget,
   BulkUpdateProductsPatch,
+  CreateApiKeyResult,
   CreateMapBlockInput,
   CreateOrderInput,
   CreatePlacementInput,
@@ -34,7 +42,10 @@ import type {
   Order,
   OrderItem,
   Product,
+  ProductLocationBrief,
   ProductPlacement,
+  ProductSearchItem,
+  ProductSearchResponse,
   ProductUnit,
   ProductWithDetails,
   StockAdjustmentInput,
@@ -982,12 +993,42 @@ export async function getCustomers(): Promise<Customer[]> {
   return parseCustomers(rows);
 }
 
-export async function getOrdersWithItems(): Promise<Order[]> {
+export async function getOrdersWithItems(filters?: {
+  status?: string;
+  customer_id?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}): Promise<Order[]> {
   await ensureInitialized();
   const db = getDb();
-  const orders = parseOrders(
+  let orders = parseOrders(
     db.prepare('SELECT * FROM orders').all() as Record<string, unknown>[]
   );
+  if (filters) {
+    const status = filters.status?.trim();
+    if (status === 'completed' || status === 'voided') {
+      orders = orders.filter((o) => o.status === status);
+    }
+    const customerId = filters.customer_id?.trim();
+    if (customerId) {
+      orders = orders.filter((o) => o.customer_id === customerId);
+    }
+    const from = filters.from?.trim();
+    if (from) {
+      orders = orders.filter((o) => getIsoDateVN(o.created_at) >= from);
+    }
+    const to = filters.to?.trim();
+    if (to) {
+      orders = orders.filter((o) => getIsoDateVN(o.created_at) <= to);
+    }
+  }
+  orders.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (filters?.limit !== undefined && Number.isFinite(Number(filters.limit))) {
+    const limit = Math.max(1, Math.min(500, Math.trunc(Number(filters.limit))));
+    orders = orders.slice(0, limit);
+  }
+
   const items = parseOrderItems(
     db.prepare('SELECT * FROM order_items').all() as Record<string, unknown>[]
   );
@@ -999,12 +1040,10 @@ export async function getOrdersWithItems(): Promise<Order[]> {
     else itemsByOrder.set(item.order_id, [item]);
   }
 
-  return orders
-    .map((o) => ({
-      ...o,
-      items: itemsByOrder.get(o.id) || [],
-    }))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return orders.map((o) => ({
+    ...o,
+    items: itemsByOrder.get(o.id) || [],
+  }));
 }
 
 export async function getSettings(): Promise<StoreSettings> {
@@ -3483,4 +3522,292 @@ export async function seedSampleStoreMap(force = false): Promise<StoreMapData> {
     tryUnlinkUpload(url);
   }
   return map;
+}
+
+function hashApiKeyToken(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+export async function createApiKey(input: {
+  name: string;
+  scope?: ApiKeyScope;
+}): Promise<CreateApiKeyResult> {
+  await ensureInitialized();
+  const name = String(input?.name || '').trim();
+  if (!name) {
+    throw new Error('Vui lòng nhập tên API key.');
+  }
+  const rawScope = input?.scope ?? 'read';
+  if (rawScope !== 'read' && rawScope !== 'read_write') {
+    throw new Error('Quyền API key không hợp lệ. Chỉ hỗ trợ "read" hoặc "read_write".');
+  }
+  const scope: ApiKeyScope = rawScope;
+  const token = `pos_sk_${crypto.randomBytes(24).toString('hex')}`;
+  const prefix = token.slice(0, 14);
+  const id = newId('key');
+  const now = new Date().toISOString();
+  const tokenHash = hashApiKeyToken(token);
+
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO api_keys (id, name, prefix, token_hash, scope, created_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, name, prefix, tokenHash, scope, now, '');
+
+  return {
+    key: { id, name, prefix, scope, created_at: now, last_used_at: '' },
+    token,
+  };
+}
+
+export async function listApiKeys(): Promise<ApiKeyRecord[]> {
+  await ensureInitialized();
+  const db = getDb();
+  const rows = db
+    .prepare(
+      'SELECT id, name, prefix, scope, created_at, last_used_at FROM api_keys ORDER BY created_at DESC'
+    )
+    .all() as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: str(r.id),
+    name: str(r.name),
+    prefix: str(r.prefix),
+    scope: str(r.scope) === 'read_write' ? 'read_write' : 'read',
+    created_at: str(r.created_at),
+    last_used_at: str(r.last_used_at),
+  }));
+}
+
+export async function revokeApiKey(id: string): Promise<void> {
+  await ensureInitialized();
+  const db = getDb();
+  const res = db.prepare('DELETE FROM api_keys WHERE id = ?').run(String(id || '').trim());
+  if (Number(res.changes) === 0) {
+    throw new Error('Không tìm thấy API key.');
+  }
+}
+
+export async function authenticateApiKey(
+  token: string
+): Promise<{ id: string; scope: ApiKeyScope } | null> {
+  if (!token || !token.startsWith('pos_sk_')) {
+    return null;
+  }
+  await ensureInitialized();
+  const db = getDb();
+  const tokenHash = hashApiKeyToken(token);
+  const row = db
+    .prepare('SELECT id, scope, last_used_at FROM api_keys WHERE token_hash = ?')
+    .get(tokenHash) as { id: string; scope: string; last_used_at: string } | undefined;
+  if (!row) {
+    return null;
+  }
+  const lastUsedMs = row.last_used_at ? Date.parse(row.last_used_at) : Number.NaN;
+  if (!row.last_used_at || Number.isNaN(lastUsedMs) || Date.now() - lastUsedMs > 60_000) {
+    db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(
+      new Date().toISOString(),
+      row.id
+    );
+  }
+  return {
+    id: row.id,
+    scope: row.scope === 'read_write' ? 'read_write' : 'read',
+  };
+}
+
+function buildLocationsByProductId(db: DatabaseSync): Map<string, ProductLocationBrief[]> {
+  const blocks = parseMapBlocks(
+    db.prepare('SELECT * FROM map_blocks').all() as Record<string, unknown>[]
+  );
+  const blockMap = new Map(blocks.map((b) => [b.id, b]));
+  const placements = parseProductPlacements(
+    db
+      .prepare('SELECT * FROM product_placements ORDER BY tier ASC, sort_order ASC, created_at ASC')
+      .all() as Record<string, unknown>[]
+  );
+  const result = new Map<string, ProductLocationBrief[]>();
+  for (const plc of placements) {
+    const block = blockMap.get(plc.block_id);
+    if (!block) continue;
+    const brief: ProductLocationBrief = {
+      block_id: block.id,
+      block_code: block.code,
+      block_name: block.name,
+      tier: plc.tier,
+      slot_note: plc.slot_note,
+    };
+    const list = result.get(plc.product_id);
+    if (list) list.push(brief);
+    else result.set(plc.product_id, [brief]);
+  }
+  return result;
+}
+
+export async function searchProducts(params: {
+  q?: string;
+  category?: string;
+  low_stock?: boolean;
+  expiring_days?: number;
+  limit?: number;
+  offset?: number;
+}): Promise<ProductSearchResponse> {
+  const allProducts = await getProductsWithDetails();
+  const db = getDb();
+  const locationsByProduct = buildLocationsByProductId(db);
+  const today = getTodayVN();
+
+  const rawQ = String(params.q || '').trim();
+  const normQ = rawQ ? normalizeVi(rawQ) : '';
+  const categoryFilter = String(params.category || '').trim().toLowerCase();
+  const hasExpiringFilter =
+    params.expiring_days !== undefined && Number.isFinite(Number(params.expiring_days));
+  const expiringDays = hasExpiringFilter ? Number(params.expiring_days) : 0;
+
+  let matched = allProducts;
+
+  if (normQ) {
+    const normTokens = normQ.split(/\s+/).filter(Boolean);
+    matched = matched.filter((p) => {
+      const fields = [
+        normalizeVi(p.name),
+        normalizeVi(p.sku),
+        p.barcode ? normalizeVi(p.barcode) : '',
+        ...p.units.map((u) => (u.barcode ? normalizeVi(u.barcode) : '')),
+      ];
+      return normTokens.every((tok) => fields.some((field) => field.includes(tok)));
+    });
+  }
+
+  if (categoryFilter) {
+    matched = matched.filter((p) => p.category.trim().toLowerCase() === categoryFilter);
+  }
+
+  if (params.low_stock) {
+    matched = matched.filter((p) => p.current_stock <= p.min_stock);
+  }
+
+  if (hasExpiringFilter) {
+    matched = matched.filter((p) => {
+      const d = daysUntilExpiry(p.nearest_expiry_date, today);
+      return d !== null && d <= expiringDays;
+    });
+  }
+
+  const rawLimit = Number(params.limit);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.max(1, Math.min(100, Math.trunc(rawLimit)))
+    : 20;
+  const rawOffset = Number(params.offset);
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0;
+
+  const total = matched.length;
+  const items: ProductSearchItem[] = matched.slice(offset, offset + limit).map((p) => ({
+    ...p,
+    locations: locationsByProduct.get(p.id) || [],
+  }));
+
+  return { total, limit, offset, items };
+}
+
+export async function getProductByIdWithLocations(id: string): Promise<ProductSearchItem | null> {
+  const allProducts = await getProductsWithDetails();
+  const product = allProducts.find((p) => p.id === id);
+  if (!product) {
+    return null;
+  }
+  const locationsByProduct = buildLocationsByProductId(getDb());
+  return {
+    ...product,
+    locations: locationsByProduct.get(product.id) || [],
+  };
+}
+
+export async function getAgentStoreSummary(): Promise<AgentStoreSummary> {
+  const [dashboard, settings, products, customers, storeMap] = await Promise.all([
+    getDashboardSummary(7),
+    getSettings(),
+    getProductsWithDetails(),
+    getCustomers(),
+    getStoreMap(),
+  ]);
+  const today = getTodayVN();
+  const categories = mergeProductCategories(settings.custom_categories, products);
+
+  const blockCodeById = new Map(storeMap.blocks.map((b) => [b.id, b.code]));
+  const locationStringsByProduct = new Map<string, string[]>();
+  const placedProductIds = new Set<string>();
+  for (const plc of storeMap.placements) {
+    placedProductIds.add(plc.product_id);
+    const code = blockCodeById.get(plc.block_id);
+    if (!code) continue;
+    const label = `${code} • T${plc.tier}`;
+    const list = locationStringsByProduct.get(plc.product_id);
+    if (list) list.push(label);
+    else locationStringsByProduct.set(plc.product_id, [label]);
+  }
+
+  const top_debtors = customers
+    .filter((c) => c.total_debt > 0)
+    .sort((a, b) => b.total_debt - a.total_debt)
+    .slice(0, 10)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      phone: c.phone,
+      total_debt: c.total_debt,
+    }));
+
+  const low_stock_items = products
+    .filter((p) => p.current_stock <= p.min_stock)
+    .sort((a, b) => a.current_stock - a.min_stock - (b.current_stock - b.min_stock))
+    .slice(0, 15)
+    .map((p) => ({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      current_stock: p.current_stock,
+      min_stock: p.min_stock,
+      base_unit: p.base_unit,
+      sell_price: p.sell_price,
+      locations: locationStringsByProduct.get(p.id) || [],
+    }));
+
+  const expiring_items = products
+    .map((p) => ({
+      product: p,
+      days_left: daysUntilExpiry(p.nearest_expiry_date, today),
+    }))
+    .filter((entry): entry is { product: ProductWithDetails; days_left: number } => {
+      return entry.days_left !== null && entry.days_left <= 30;
+    })
+    .sort((a, b) => a.days_left - b.days_left)
+    .slice(0, 15)
+    .map(({ product: p, days_left }) => ({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      nearest_expiry_date: p.nearest_expiry_date,
+      days_left,
+      current_stock: p.current_stock,
+      base_unit: p.base_unit,
+    }));
+
+  return {
+    store_name: settings.store_name,
+    date: today,
+    today_revenue: dashboard.today_revenue,
+    today_profit: dashboard.today_profit,
+    today_orders: dashboard.today_orders,
+    total_products: products.length,
+    categories,
+    total_debt: dashboard.total_debt,
+    debt_customers_count: dashboard.debt_customers_count,
+    top_debtors,
+    low_stock_count: dashboard.low_stock_count,
+    low_stock_items,
+    expiring_soon_count: dashboard.expiring_soon_count,
+    expiring_items,
+    map_blocks_count: storeMap.blocks.length,
+    placed_products_count: placedProductIds.size,
+  };
 }

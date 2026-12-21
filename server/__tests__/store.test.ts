@@ -34,10 +34,12 @@ import { parseCsv, stringifyCsv, UTF8_BOM, writeCsvAtomic } from '../csv.ts';
 import { getDb } from '../db.ts';
 import {
   HEADERS,
+  authenticateApiKey,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   closeDb,
+  createApiKey,
   createMapBlock,
   createOrder,
   createProduct,
@@ -49,19 +51,25 @@ import {
   deleteProductImage,
   ensureInitialized,
   exportCsvResource,
+  getAgentStoreSummary,
   getCustomerDebtTransactions,
   getCustomers,
   getDashboardSummary,
+  getOrdersWithItems,
+  getProductByIdWithLocations,
   getProductsWithDetails,
   getSettings,
   getStockLogs,
   getStoreMap,
   getUploadsDir,
   importProductsCsv,
+  listApiKeys,
   recordDebtPayment,
   resetDemoData,
+  revokeApiKey,
   saveMapBlockImage,
   saveProductImage,
+  searchProducts,
   seedSampleStoreMap,
   stockInProduct,
   updateMapBlock,
@@ -1453,5 +1461,147 @@ describe('SQLite Store: Product Images & Store Map', () => {
     const reset = await seedSampleStoreMap(true);
     expect(reset.blocks.length).toBeGreaterThan(1);
     expect(reset.blocks.some((b) => b.id === custom.id)).toBe(false);
+  });
+});
+
+describe('SQLite Store: Scoped API Keys, Search & Agent Summary', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'taphoa-pos-agent-test-'));
+    process.env.POS_DATA_DIR = tmpDir;
+    delete process.env.POS_DB_PATH;
+    closeDb();
+    await resetDemoData();
+  });
+
+  afterEach(async () => {
+    closeDb();
+    delete process.env.POS_DATA_DIR;
+    delete process.env.POS_DB_PATH;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('creates, lists safely, authenticates, revokes API keys, and preserves them across resetDemoData', async () => {
+    const createdRead = await createApiKey({ name: 'Bot đọc', scope: 'read' });
+    const createdRw = await createApiKey({ name: 'Bot ghi', scope: 'read_write' });
+
+    expect(createdRead.token.startsWith('pos_sk_')).toBe(true);
+    expect(createdRead.key.prefix).toBe(createdRead.token.slice(0, 14));
+    expect(createdRead.key.scope).toBe('read');
+    expect(createdRead.key.last_used_at).toBe('');
+    expect(createdRw.key.scope).toBe('read_write');
+
+    const listed = await listApiKeys();
+    expect(listed).toHaveLength(2);
+    for (const row of listed) {
+      expect('token_hash' in row).toBe(false);
+      expect('token' in row).toBe(false);
+      expect(row.prefix).not.toBe(createdRead.token);
+      expect(row.prefix).not.toBe(createdRw.token);
+    }
+
+    const authRead = await authenticateApiKey(createdRead.token);
+    expect(authRead).toEqual({ id: createdRead.key.id, scope: 'read' });
+    expect(await authenticateApiKey('pos_sk_invalid')).toBeNull();
+    expect(await authenticateApiKey('bad-prefix')).toBeNull();
+
+    const afterAuthList = await listApiKeys();
+    const usedRow = afterAuthList.find((k) => k.id === createdRead.key.id)!;
+    expect(usedRow.last_used_at).toBeTruthy();
+
+    await resetDemoData();
+    const afterResetAuth = await authenticateApiKey(createdRead.token);
+    expect(afterResetAuth).toEqual({ id: createdRead.key.id, scope: 'read' });
+
+    await revokeApiKey(createdRead.key.id);
+    expect(await authenticateApiKey(createdRead.token)).toBeNull();
+    await expect(revokeApiKey(createdRead.key.id)).rejects.toThrow('Không tìm thấy API key.');
+  });
+
+  it('searches products accent-insensitively with low_stock, pagination, and map locations', async () => {
+    const block = await createMapBlock({
+      name: 'Kệ Mì Thử Nghiệm',
+      code: 'KMT',
+      type: 'shelf',
+      tiers: 3,
+    });
+    await createProductPlacement({
+      product_id: 'prod_01',
+      block_id: block.id,
+      tier: 2,
+      slot_note: 'Góc trái',
+    });
+
+    const byName = await searchProducts({ q: 'mi hao hao', limit: 5, offset: 0 });
+    expect(byName.total).toBeGreaterThanOrEqual(1);
+    expect(byName.limit).toBe(5);
+    expect(byName.offset).toBe(0);
+    const haoHao = byName.items.find((p) => p.id === 'prod_01')!;
+    expect(haoHao).toBeDefined();
+    expect(
+      haoHao.locations.some(
+        (loc) => loc.block_code === 'KMT' && loc.tier === 2 && loc.slot_note === 'Góc trái'
+      )
+    ).toBe(true);
+
+    const byId = await getProductByIdWithLocations('prod_01');
+    expect(byId?.id).toBe('prod_01');
+    expect(byId?.locations.some((loc) => loc.block_code === 'KMT' && loc.tier === 2)).toBe(true);
+    expect(await getProductByIdWithLocations('missing_prod_id')).toBeNull();
+
+    const lowStock = await searchProducts({ low_stock: true, limit: 100 });
+    for (const item of lowStock.items) {
+      expect(item.current_stock).toBeLessThanOrEqual(item.min_stock);
+    }
+
+    const page1 = await searchProducts({ limit: 2, offset: 0 });
+    const page2 = await searchProducts({ limit: 2, offset: 2 });
+    expect(page1.items).toHaveLength(2);
+    expect(page2.items).toHaveLength(2);
+    expect(page1.items[0].id).not.toBe(page2.items[0].id);
+
+    const ordersLimited = await getOrdersWithItems({ limit: 2 });
+    expect(ordersLimited.length).toBeLessThanOrEqual(2);
+  });
+
+  it('builds compact agent store summary with top debtors, formatted low-stock locations, and categories', async () => {
+    const products = await getProductsWithDetails();
+    const lowStockTarget = products.find((p) => p.current_stock <= p.min_stock) || products[0];
+    const block = await createMapBlock({
+      name: 'Kệ Tóm Tắt',
+      code: 'KTT',
+      type: 'shelf',
+      tiers: 3,
+    });
+    await createProductPlacement({
+      product_id: lowStockTarget.id,
+      block_id: block.id,
+      tier: 2,
+    });
+
+    const summary = await getAgentStoreSummary();
+    expect(summary.store_name).toBeTruthy();
+    expect(summary.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(summary.total_products).toBe(products.length);
+    expect(summary.categories.length).toBeGreaterThan(0);
+    expect(summary.map_blocks_count).toBeGreaterThanOrEqual(1);
+    expect(summary.placed_products_count).toBeGreaterThanOrEqual(1);
+
+    if (summary.debt_customers_count > 0) {
+      expect(summary.top_debtors.length).toBeGreaterThan(0);
+      expect(summary.top_debtors[0].total_debt).toBeGreaterThan(0);
+      if (summary.top_debtors.length > 1) {
+        expect(summary.top_debtors[0].total_debt).toBeGreaterThanOrEqual(
+          summary.top_debtors[1].total_debt
+        );
+      }
+    }
+
+    const lowItem = summary.low_stock_items.find((i) => i.id === lowStockTarget.id);
+    if (lowStockTarget.current_stock <= lowStockTarget.min_stock) {
+      expect(lowItem).toBeDefined();
+      expect(lowItem?.locations).toContain('KTT • T2');
+    }
   });
 });

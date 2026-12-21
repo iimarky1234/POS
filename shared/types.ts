@@ -406,3 +406,75 @@ export interface UpdatePlacementInput {
   slot_note?: string;
   sort_order?: number;
 }
+
+export type ApiKeyScope = 'read' | 'read_write';
+export type AuthScope = ApiKeyScope | 'admin';
+
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: ApiKeyScope;
+  created_at: string;
+  last_used_at: string;
+}
+
+export interface CreateApiKeyResult {
+  key: ApiKeyRecord;
+  token: string;
+}
+
+export interface ProductLocationBrief {
+  block_id: string;
+  block_code: string;
+  block_name: string;
+  tier: number;
+  slot_note: string;
+}
+
+export interface ProductSearchItem extends ProductWithDetails {
+  locations: ProductLocationBrief[];
+}
+
+export interface ProductSearchResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  items: ProductSearchItem[];
+}
+
+export interface AgentStoreSummary {
+  store_name: string;
+  date: string;
+  today_revenue: number;
+  today_profit: number;
+  today_orders: number;
+  total_products: number;
+  categories: string[];
+  total_debt: number;
+  debt_customers_count: number;
+  top_debtors: Array<{ id: string; name: string; phone: string; total_debt: number }>;
+  low_stock_count: number;
+  low_stock_items: Array<{
+    id: string;
+    sku: string;
+    name: string;
+    current_stock: number;
+    min_stock: number;
+    base_unit: string;
+    sell_price: number;
+    locations: string[];
+  }>;
+  expiring_soon_count: number;
+  expiring_items: Array<{
+    id: string;
+    sku: string;
+    name: string;
+    nearest_expiry_date: string;
+    days_left: number;
+    current_stock: number;
+    base_unit: string;
+  }>;
+  map_blocks_count: number;
+  placed_products_count: number;
+}

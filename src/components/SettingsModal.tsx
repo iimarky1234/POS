@@ -1,9 +1,54 @@
 import QRCode from 'qrcode';
-import { useEffect, useState } from 'react';
-import { Loader2, RotateCcw, Save, Server, Sparkles, X } from 'lucide-react';
-import type { StoreSettings, UiScale } from '../../shared/types.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Server,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatDateTimeVN } from '../../shared/format.ts';
+import type {
+  ApiKeyRecord,
+  ApiKeyScope,
+  CreateApiKeyResult,
+  StoreSettings,
+  UiScale,
+} from '../../shared/types.ts';
 import { VIETNAM_BANKS, buildVietQRPayload } from '../../shared/vietqr.ts';
-import { api } from '../api.ts';
+import { api, resolveServerDocsUrls } from '../api.ts';
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Non-HTTPS LAN contexts restrict navigator.clipboard.
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 interface SettingsModalProps {
   settings: StoreSettings;
@@ -33,6 +78,18 @@ export function SettingsModal({
   const [qrPreview, setQrPreview] = useState('');
   const [testingAi, setTestingAi] = useState(false);
   const [aiFeedback, setAiFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
+  const [loadingKeys, setLoadingKeys] = useState(true);
+  const [keysError, setKeysError] = useState('');
+  const [newKeyName, setNewKeyName] = useState('');
+  const [newKeyScope, setNewKeyScope] = useState<ApiKeyScope>('read');
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
+  const [createdKey, setCreatedKey] = useState<CreateApiKeyResult | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<'openapi' | 'prompt' | 'key' | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const docsUrls = useMemo(() => resolveServerDocsUrls(serverUrl), [serverUrl]);
 
   useEffect(() => {
     const payload = buildVietQRPayload({
@@ -45,6 +102,109 @@ export function SettingsModal({
       .then(setQrPreview)
       .catch(() => setQrPreview(''));
   }, [form.bank_bin, form.bank_account_no]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingKeys(true);
+    setKeysError('');
+    api
+      .listApiKeys()
+      .then((rows) => {
+        if (!cancelled) setApiKeys(rows);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setKeysError(
+            err instanceof Error ? err.message : 'Không thể tải danh sách API Key.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingKeys(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async (target: 'openapi' | 'prompt' | 'key', text: string) => {
+    const ok = await copyToClipboard(text);
+    if (!ok) {
+      setKeysError('Không thể sao chép tự động. Vui lòng bôi đen và copy thủ công.');
+      return;
+    }
+    setCopiedTarget(target);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedTarget(null);
+      copyTimerRef.current = null;
+    }, 2000);
+  };
+
+  const handleCopyAgentPrompt = async () => {
+    const prompt = [
+      'Bạn là trợ lý AI cho cửa hàng Tạp Hóa POS.',
+      `Hãy đọc tài liệu API tại: ${docsUrls.llmsUrl}`,
+      `OpenAPI 3.1 JSON: ${docsUrls.openApiUrl}`,
+      `Base URL: ${docsUrls.baseUrl}`,
+      'Header xác thực: Authorization: Bearer <DAN_API_KEY_VAO_DAY>',
+      'Ưu tiên gọi GET /api/summary và GET /api/products/search?q=...&limit=20 để tiết kiệm token.',
+      'Luôn hỏi xác nhận chủ cửa hàng trước khi xóa sản phẩm, hủy đơn hoặc đổi giá hàng loạt.',
+    ].join('\n');
+    await handleCopy('prompt', prompt);
+  };
+
+  const handleCreateApiKey = async () => {
+    const name = newKeyName.trim();
+    if (!name) {
+      setKeysError('Vui lòng nhập tên mô tả cho API Key.');
+      return;
+    }
+    setCreatingKey(true);
+    setKeysError('');
+    try {
+      const result = await api.createApiKey({ name, scope: newKeyScope });
+      setCreatedKey(result);
+      setApiKeys((prev) => [result.key, ...prev]);
+      setNewKeyName('');
+      setNewKeyScope('read');
+    } catch (err) {
+      setKeysError(err instanceof Error ? err.message : 'Không thể tạo API Key.');
+    } finally {
+      setCreatingKey(false);
+    }
+  };
+
+  const handleRevokeApiKey = async (key: ApiKeyRecord) => {
+    if (
+      !window.confirm(
+        `Thu hồi API Key "${key.name}" (${key.prefix}...)? AI hoặc ứng dụng đang dùng key này sẽ bị từ chối truy cập ngay lập tức.`
+      )
+    ) {
+      return;
+    }
+    setRevokingKeyId(key.id);
+    setKeysError('');
+    try {
+      await api.revokeApiKey(key.id);
+      setApiKeys((prev) => prev.filter((item) => item.id !== key.id));
+      setCreatedKey((prev) => (prev?.key.id === key.id ? null : prev));
+    } catch (err) {
+      setKeysError(err instanceof Error ? err.message : 'Không thể thu hồi API Key.');
+    } finally {
+      setRevokingKeyId(null);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,9 +271,9 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-3 sm:p-4">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
           <div>
             <h2 className="text-xl font-bold text-slate-900">Cài đặt cửa hàng &amp; VietQR</h2>
             <p className="text-xs text-slate-500">
@@ -128,7 +288,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-5">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-sm font-semibold text-slate-700">
@@ -233,6 +393,210 @@ export function SettingsModal({
             >
               Đổi máy chủ / Đăng xuất
             </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                <KeyRound className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900">API Tương tác &amp; AI Agent</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Mở <code className="font-mono text-slate-700">/api/docs</code> để thử nghiệm API trực tiếp hoặc tạo API Key phân quyền (<code className="font-mono text-slate-700">read</code> hoặc <code className="font-mono text-slate-700">read_write</code>) cho trợ lý AI mà không lộ mật khẩu chính (<code className="font-mono text-slate-700">POS_ACCESS_TOKEN</code>), Cài đặt hay Khôi phục dữ liệu.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={docsUrls.docsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-extrabold text-blue-700 hover:bg-blue-100 transition"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Mở API Docs (/api/docs)
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopy('openapi', docsUrls.openApiUrl)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+              >
+                {copiedTarget === 'openapi' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedTarget === 'openapi' ? 'Đã copy OpenAPI URL' : 'Copy OpenAPI URL'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyAgentPrompt()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+              >
+                {copiedTarget === 'prompt' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedTarget === 'prompt' ? 'Đã copy Prompt' : 'Copy Prompt cho AI Agent'}
+              </button>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3.5 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                Quản lý API Key cho AI Agent
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={newKeyName}
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleCreateApiKey();
+                    }
+                  }}
+                  placeholder="VD: AI Trợ lý quản lý kho"
+                  className="min-w-[180px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium focus:border-blue-600 focus:outline-none"
+                />
+                <select
+                  value={newKeyScope}
+                  onChange={(e) => setNewKeyScope(e.target.value as ApiKeyScope)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleCreateApiKey();
+                    }
+                  }}
+                  aria-label="Phạm vi quyền API Key"
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="read">Chỉ đọc (read)</option>
+                  <option value="read_write">Đọc &amp; Quản lý (read_write)</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateApiKey()}
+                  disabled={creatingKey || !newKeyName.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-700 disabled:opacity-50 transition"
+                >
+                  {creatingKey ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  Tạo API Key
+                </button>
+              </div>
+
+              {createdKey && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs font-bold text-amber-900">
+                      Đã tạo API Key &quot;{createdKey.key.name}&quot;. Chỉ hiển thị 1 lần duy nhất — hãy sao chép và lưu lại ngay.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCreatedKey(null)}
+                      aria-label="Đóng thông báo"
+                      className="shrink-0 rounded-lg p-1 text-amber-700 hover:bg-amber-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-xs font-semibold text-slate-900">
+                      {createdKey.token}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('key', createdKey.token)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-amber-700 transition"
+                    >
+                      {copiedTarget === 'key' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copiedTarget === 'key' ? 'Đã copy' : 'Copy Key'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {keysError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                  {keysError}
+                </div>
+              )}
+
+              {loadingKeys ? (
+                <div className="flex items-center gap-2 py-2 text-xs text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang tải danh sách API Key...
+                </div>
+              ) : apiKeys.length === 0 ? (
+                !keysError && (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3.5 py-3 text-center text-xs text-slate-500">
+                    Chưa có API Key nào được tạo cho AI Agent.
+                  </div>
+                )
+              ) : (
+                <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50/60">
+                  {apiKeys.map((key) => (
+                    <div
+                      key={key.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-bold text-slate-900">
+                            {key.name}
+                          </span>
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[0.6875rem] font-bold ${
+                              key.scope === 'read_write'
+                                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                : 'border-slate-200 bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {key.scope === 'read_write' ? 'Đọc & Ghi' : 'Chỉ đọc'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                          <span className="font-mono text-slate-600">{key.prefix}...</span>
+                          <span>•</span>
+                          <span>
+                            {key.last_used_at
+                              ? `Dùng gần nhất: ${formatDateTimeVN(key.last_used_at)}`
+                              : 'Chưa sử dụng'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeApiKey(key)}
+                        disabled={revokingKeyId === key.id}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 transition"
+                      >
+                        {revokingKeyId === key.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        Thu hồi
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">

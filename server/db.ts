@@ -172,6 +172,16 @@ CREATE TABLE IF NOT EXISTS product_placements (
 );
 CREATE INDEX IF NOT EXISTS idx_product_placements_block_id ON product_placements(block_id);
 CREATE INDEX IF NOT EXISTS idx_product_placements_product_id ON product_placements(product_id);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL DEFAULT 'read',
+  created_at TEXT NOT NULL,
+  last_used_at TEXT NOT NULL DEFAULT ''
+);
 `;
 
 export function getDataDir(): string {

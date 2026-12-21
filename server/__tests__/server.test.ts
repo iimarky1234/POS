@@ -217,14 +217,14 @@ describe('POS HTTP & SSE Server', () => {
       body: JSON.stringify({ token: TEST_TOKEN }),
     });
     expect(validBodyRes.status).toBe(200);
-    expect(await validBodyRes.json()).toEqual({ ok: true });
+    expect(await validBodyRes.json()).toEqual({ ok: true, scope: 'admin' });
 
     const validBearerRes = await fetch(`${baseUrl}/api/auth/verify`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TEST_TOKEN}` },
     });
     expect(validBearerRes.status).toBe(200);
-    expect(await validBearerRes.json()).toEqual({ ok: true });
+    expect(await validBearerRes.json()).toEqual({ ok: true, scope: 'admin' });
   });
 
   it('requires valid Bearer token on protected routes and allows authorized requests', async () => {
@@ -672,5 +672,125 @@ describe('POS HTTP & SSE Server', () => {
       products: unknown[];
     };
     expect(plainDecoded.products.length).toBe(decoded.products.length);
+  });
+
+  it('serves public OpenAPI 3.1 spec, llms.txt, and self-contained interactive /api/docs', async () => {
+    const baseUrl = await bootServer('2.3.4');
+
+    const specRes = await fetch(`${baseUrl}/api/openapi.json`);
+    expect(specRes.status).toBe(200);
+    const spec = (await specRes.json()) as {
+      openapi: string;
+      info: { version: string };
+      paths: Record<string, unknown>;
+    };
+    expect(spec.openapi).toBe('3.1.0');
+    expect(spec.info.version).toBe('2.3.4');
+    expect(spec.paths['/api/summary']).toBeDefined();
+    expect(spec.paths['/api/products/search']).toBeDefined();
+
+    const docsRes = await fetch(`${baseUrl}/api/docs`);
+    expect(docsRes.status).toBe(200);
+    expect(docsRes.headers.get('content-type')).toContain('text/html');
+    const docsHtml = await docsRes.text();
+    expect(docsHtml).toContain('/api/openapi.json');
+    expect(docsHtml).not.toMatch(/https?:\/\/cdn\./i);
+
+    const llmsRes = await fetch(`${baseUrl}/api/llms.txt`);
+    expect(llmsRes.status).toBe(200);
+    expect(llmsRes.headers.get('content-type')).toContain('text/plain');
+    const llmsText = await llmsRes.text();
+    expect(llmsText).toContain('/api/summary');
+    expect(llmsText).toContain('/api/products/search');
+  });
+
+  it('enforces scoped API keys (read, read_write, admin) and immediate revocation', async () => {
+    const baseUrl = await bootServer();
+
+    const adminHeaders = {
+      Authorization: `Bearer ${TEST_TOKEN}`,
+      'Content-Type': 'application/json',
+    };
+
+    const readKeyRes = await fetch(`${baseUrl}/api/keys`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: 'Read Agent', scope: 'read' }),
+    });
+    expect(readKeyRes.status).toBe(201);
+    const readKeyPayload = (await readKeyRes.json()) as { key: { id: string }; token: string };
+
+    const rwKeyRes = await fetch(`${baseUrl}/api/keys`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: 'RW Agent', scope: 'read_write' }),
+    });
+    expect(rwKeyRes.status).toBe(201);
+    const rwKeyPayload = (await rwKeyRes.json()) as { key: { id: string }; token: string };
+
+    for (const [token, expectedScope] of [
+      [TEST_TOKEN, 'admin'],
+      [readKeyPayload.token, 'read'],
+      [rwKeyPayload.token, 'read_write'],
+    ] as const) {
+      const verifyRes = await fetch(`${baseUrl}/api/auth/verify`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(verifyRes.status).toBe(200);
+      expect(await verifyRes.json()).toEqual({ ok: true, scope: expectedScope });
+    }
+
+    const readAuth = { Authorization: `Bearer ${readKeyPayload.token}` };
+    expect((await fetch(`${baseUrl}/api/summary`, { headers: readAuth })).status).toBe(200);
+    expect(
+      (await fetch(`${baseUrl}/api/products/search?q=mi`, { headers: readAuth })).status
+    ).toBe(200);
+    expect(
+      (await fetch(`${baseUrl}/api/products/prod_01`, { headers: readAuth })).status
+    ).toBe(200);
+    const ordersRes = await fetch(`${baseUrl}/api/orders?limit=2`, { headers: readAuth });
+    expect(ordersRes.status).toBe(200);
+    expect(((await ordersRes.json()) as unknown[]).length).toBeLessThanOrEqual(2);
+
+    expect(
+      (
+        await fetch(`${baseUrl}/api/customers`, {
+          method: 'POST',
+          headers: { ...readAuth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Blocked Customer' }),
+        })
+      ).status
+    ).toBe(403);
+    expect((await fetch(`${baseUrl}/api/settings`, { headers: readAuth })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/keys`, { headers: readAuth })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/bootstrap`, { headers: readAuth })).status).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/data/reset`, { method: 'POST', headers: readAuth })).status
+    ).toBe(403);
+
+    const rwAuth = { Authorization: `Bearer ${rwKeyPayload.token}` };
+    expect(
+      (
+        await fetch(`${baseUrl}/api/customers`, {
+          method: 'POST',
+          headers: { ...rwAuth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Allowed RW Customer', phone: '0900111222' }),
+        })
+      ).status
+    ).toBe(201);
+    expect((await fetch(`${baseUrl}/api/settings`, { headers: rwAuth })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/keys`, { headers: rwAuth })).status).toBe(403);
+    expect((await fetch(`${baseUrl}/api/bootstrap`, { headers: rwAuth })).status).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/data/reset`, { method: 'POST', headers: rwAuth })).status
+    ).toBe(403);
+
+    const revokeRes = await fetch(`${baseUrl}/api/keys/${readKeyPayload.key.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(revokeRes.status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/summary`, { headers: readAuth })).status).toBe(401);
   });
 });

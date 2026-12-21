@@ -4,16 +4,24 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import type { BulkUpdateProductsPatch, HealthResponse } from '../shared/types.ts';
+import type { AuthScope, BulkUpdateProductsPatch, HealthResponse } from '../shared/types.ts';
+import {
+  buildInteractiveDocsHtml,
+  buildLlmsTxt,
+  buildOpenApiSpec,
+  resolvePublicBaseUrl,
+} from './apiDocs.ts';
 import { lookupBarcode, testAiBarcodeLookup } from './barcodeLookup.ts';
 import { isTokenValid, resolveAccessToken } from './env.ts';
 import { broadcastSyncEvent, closeAllSseClients, registerSseClient } from './events.ts';
 import {
   adjustProductStock,
+  authenticateApiKey,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   closeDb,
+  createApiKey,
   createCustomer,
   createMapBlock,
   createOrder,
@@ -27,21 +35,26 @@ import {
   deleteProductPlacement,
   ensureInitialized,
   exportCsvResource,
+  getAgentStoreSummary,
   getCustomerDebtTransactions,
   getCustomers,
   getDashboardSummary,
   getDataDir,
   getOrdersWithItems,
+  getProductByIdWithLocations,
   getProductsWithDetails,
   getSettings,
   getStockLogs,
   getStoreMap,
   getUploadsDir,
   importProductsCsv,
+  listApiKeys,
   recordDebtPayment,
   resetDemoData,
+  revokeApiKey,
   saveMapBlockImage,
   saveProductImage,
+  searchProducts,
   seedSampleStoreMap,
   stockInProduct,
   updateCustomer,
@@ -165,29 +178,123 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
     res.json(payload);
   });
 
-  app.post('/api/auth/verify', (req, res) => {
-    const bearer = extractBearerToken(req);
-    const bodyToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-    const candidate = bearer || bodyToken;
-
-    if (!isTokenValid(candidate, accessToken)) {
-      res.status(401).json({ error: 'Mã truy cập không đúng.' });
-      return;
-    }
-    res.json({ ok: true });
+  app.get('/api/openapi.json', (req, res) => {
+    res.json(buildOpenApiSpec(resolvePublicBaseUrl(req), version));
   });
 
-  app.use('/api', (req, res, next) => {
-    const token = extractBearerToken(req);
-    if (!isTokenValid(token, accessToken)) {
-      res.status(401).json({ error: 'Chưa xác thực hoặc mã truy cập không hợp lệ.' });
-      return;
+  app.get('/api/llms.txt', (req, res) => {
+    res
+      .type('text/plain; charset=utf-8')
+      .send(buildLlmsTxt(resolvePublicBaseUrl(req), version));
+  });
+
+  app.get('/api/docs', (req, res) => {
+    res
+      .type('text/html; charset=utf-8')
+      .send(buildInteractiveDocsHtml(resolvePublicBaseUrl(req), version));
+  });
+
+  app.post('/api/auth/verify', async (req, res) => {
+    try {
+      const bearer = extractBearerToken(req);
+      const bodyToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      const candidate = bearer || bodyToken;
+
+      if (isTokenValid(candidate, accessToken)) {
+        res.json({ ok: true, scope: 'admin' as AuthScope });
+        return;
+      }
+      const apiKey = await authenticateApiKey(candidate);
+      if (apiKey) {
+        res.json({ ok: true, scope: apiKey.scope });
+        return;
+      }
+      res.status(401).json({ error: 'Mã truy cập không đúng.' });
+    } catch (err) {
+      handleError(res, err);
     }
-    next();
+  });
+
+  app.use('/api', async (req, res, next) => {
+    try {
+      const token = extractBearerToken(req);
+      let scope: AuthScope | null = null;
+      if (isTokenValid(token, accessToken)) {
+        scope = 'admin';
+      } else {
+        const apiKey = await authenticateApiKey(token);
+        if (apiKey) {
+          scope = apiKey.scope;
+        }
+      }
+      if (!scope) {
+        res.status(401).json({ error: 'Chưa xác thực hoặc mã truy cập không hợp lệ.' });
+        return;
+      }
+      res.locals.authScope = scope;
+
+      const p = req.path;
+      if (
+        (p === '/data/reset' ||
+          p === '/keys' ||
+          p.startsWith('/keys/') ||
+          p === '/settings' ||
+          p === '/bootstrap') &&
+        scope !== 'admin'
+      ) {
+        res.status(403).json({
+          error: 'API key không có quyền truy cập chức năng quản trị này.',
+        });
+        return;
+      }
+
+      if (scope === 'read' && req.method !== 'GET' && req.method !== 'HEAD') {
+        res.status(403).json({ error: 'API key chỉ có quyền đọc (read-only).' });
+        return;
+      }
+
+      next();
+    } catch (err) {
+      handleError(res, err);
+    }
   });
 
   app.get('/api/events', (req, res) => {
     registerSseClient(req, res);
+  });
+
+  app.get('/api/summary', async (_req, res) => {
+    try {
+      res.json(await getAgentStoreSummary());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/keys', async (_req, res) => {
+    try {
+      res.json(await listApiKeys());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/keys', async (req, res) => {
+    try {
+      const created = await createApiKey(req.body || {});
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/keys/:id', async (req, res) => {
+    try {
+      await revokeApiKey(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
   });
 
   app.get('/api/bootstrap', async (_req, res) => {
@@ -208,6 +315,45 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
   app.get('/api/products', async (_req, res) => {
     try {
       res.json(await getProductsWithDetails());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/products/search', async (req, res) => {
+    try {
+      const lowStockRaw = String(req.query.low_stock ?? '').trim().toLowerCase();
+      const expiringRaw =
+        req.query.expiring_days !== undefined ? String(req.query.expiring_days).trim() : '';
+      const expiringDays =
+        expiringRaw !== '' && Number.isFinite(Number(expiringRaw))
+          ? Number(expiringRaw)
+          : undefined;
+      const limitRaw = req.query.limit !== undefined ? String(req.query.limit).trim() : '';
+      const offsetRaw = req.query.offset !== undefined ? String(req.query.offset).trim() : '';
+      res.json(
+        await searchProducts({
+          q: typeof req.query.q === 'string' ? req.query.q : undefined,
+          category: typeof req.query.category === 'string' ? req.query.category : undefined,
+          low_stock: lowStockRaw === 'true' || lowStockRaw === '1',
+          expiring_days: expiringDays,
+          limit: limitRaw !== '' ? Number(limitRaw) : undefined,
+          offset: offsetRaw !== '' ? Number(offsetRaw) : undefined,
+        })
+      );
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/products/:id', async (req, res) => {
+    try {
+      const product = await getProductByIdWithLocations(req.params.id);
+      if (!product) {
+        res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+        return;
+      }
+      res.json(product);
     } catch (err) {
       handleError(res, err);
     }
@@ -525,9 +671,19 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
     }
   });
 
-  app.get('/api/orders', async (_req, res) => {
+  app.get('/api/orders', async (req, res) => {
     try {
-      res.json(await getOrdersWithItems());
+      const limitRaw = req.query.limit !== undefined ? String(req.query.limit).trim() : '';
+      res.json(
+        await getOrdersWithItems({
+          status: typeof req.query.status === 'string' ? req.query.status : undefined,
+          customer_id:
+            typeof req.query.customer_id === 'string' ? req.query.customer_id : undefined,
+          from: typeof req.query.from === 'string' ? req.query.from : undefined,
+          to: typeof req.query.to === 'string' ? req.query.to : undefined,
+          limit: limitRaw !== '' ? Number(limitRaw) : undefined,
+        })
+      );
     } catch (err) {
       handleError(res, err);
     }

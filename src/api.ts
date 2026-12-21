@@ -1,8 +1,11 @@
 import type {
   AiProvider,
+  ApiKeyRecord,
+  ApiKeyScope,
   BarcodeLookupResult,
   BulkCreateProductsResult,
   BulkUpdateProductsPatch,
+  CreateApiKeyResult,
   CreateMapBlockInput,
   CreateOrderInput,
   CreatePlacementInput,
@@ -44,6 +47,23 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
 export function buildApiUrl(path: string, baseUrl?: string): string {
   const base = normalizeServerUrl(baseUrl ?? getActiveServerUrl());
   return base ? `${base}${path}` : path;
+}
+
+export function resolveServerDocsUrls(serverUrl: string): {
+  baseUrl: string;
+  docsUrl: string;
+  openApiUrl: string;
+  llmsUrl: string;
+} {
+  const baseUrl =
+    normalizeServerUrl(serverUrl) ||
+    (typeof window !== 'undefined' ? window.location.origin : '');
+  return {
+    baseUrl,
+    docsUrl: baseUrl ? `${baseUrl}/api/docs` : '/api/docs',
+    openApiUrl: baseUrl ? `${baseUrl}/api/openapi.json` : '/api/openapi.json',
+    llmsUrl: baseUrl ? `${baseUrl}/api/llms.txt` : '/api/llms.txt',
+  };
 }
 
 export function resolveAssetUrl(url: string | undefined | null): string {
@@ -558,4 +578,14 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
+
+  // API Keys
+  listApiKeys: () => request<ApiKeyRecord[]>('/api/keys'),
+  createApiKey: (input: { name: string; scope: ApiKeyScope }) =>
+    request<CreateApiKeyResult>('/api/keys', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  revokeApiKey: (id: string) =>
+    request<{ ok: boolean }>(`/api/keys/${id}`, { method: 'DELETE' }),
 };
