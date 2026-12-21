@@ -202,9 +202,12 @@ export interface DashboardSummary {
 
 export interface CreateOrderItemInput {
   product_id: string;
+  product_name?: string;
   unit_name: string;
   quantity: number;
   unit_price?: number;
+  unit_cost?: number;
+  is_temporary?: boolean;
 }
 
 export interface CreateOrderInput {

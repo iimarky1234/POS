@@ -2,9 +2,11 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  BookmarkPlus,
   Check,
   MapPin,
   Minus,
+  PackagePlus,
   Pencil,
   Plus,
   RotateCcw,
@@ -26,13 +28,14 @@ import {
   roundVND,
 } from '../../shared/format.ts';
 import type {
+  CreateOrderInput,
   Customer,
   DiscountType,
   Order,
-  PaymentMethod,
   ProductWithDetails,
   StoreSettings,
   UiScale,
+  UpsertProductInput,
 } from '../../shared/types.ts';
 import { resolveAssetUrl } from '../api.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
@@ -54,7 +57,9 @@ export interface CartItem {
   quantity: number;
   unit_price: number;
   original_unit_price?: number;
+  unit_cost?: number;
   allow_decimal: boolean;
+  is_temporary?: boolean;
 }
 
 export interface HeldCart {
@@ -70,23 +75,12 @@ interface PosPageProps {
   customers: Customer[];
   settings: StoreSettings;
   uiScale: UiScale;
+  categories: string[];
   productLocations?: Record<string, ProductLocationInfo[]>;
   onFindOnMap?: (productId: string) => void;
+  onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails>;
   onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
-  onCompleteOrder: (params: {
-    items: Array<{
-      product_id: string;
-      unit_name: string;
-      quantity: number;
-      unit_price: number;
-    }>;
-    discount_type: DiscountType;
-    discount_value: number;
-    payment_method: PaymentMethod;
-    paid_amount: number;
-    customer_id?: string;
-    note?: string;
-  }) => Promise<Order>;
+  onCompleteOrder: (params: CreateOrderInput) => Promise<Order>;
   onToast: (msg: string) => void;
 }
 
@@ -144,8 +138,10 @@ export function PosPage({
   customers,
   settings,
   uiScale,
+  categories: propCategories,
   productLocations,
   onFindOnMap,
+  onCreateProduct,
   onCreateCustomer,
   onCompleteOrder,
   onToast,
@@ -162,6 +158,10 @@ export function PosPage({
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [editingPriceKey, setEditingPriceKey] = useState<string | null>(null);
   const [editingPriceDraft, setEditingPriceDraft] = useState<number>(0);
+  const [tempModalState, setTempModalState] = useState<{
+    open: boolean;
+    promotingItem: CartItem | null;
+  }>({ open: false, promotingItem: null });
 
   const isDesktopGrid = useMediaQuery('(min-width: 1024px)');
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -193,6 +193,7 @@ export function PosPage({
   useEffect(() => {
     searchInputRef.current?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (tempModalState.open) return;
       if (e.key === 'F2') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -206,7 +207,7 @@ export function PosPage({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeCart.items.length, showCheckout]);
+  }, [activeCart.items.length, showCheckout, tempModalState.open]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -347,7 +348,7 @@ export function PosPage({
       window.clearTimeout(autoScanTimerRef.current);
       autoScanTimerRef.current = null;
     }
-    if (showCheckout || quickProduct) return;
+    if (showCheckout || quickProduct || tempModalState.open) return;
 
     const raw = search.trim();
     if (raw.length < 6 || !/^\d+$/.test(raw)) return;
@@ -378,7 +379,7 @@ export function PosPage({
         autoScanTimerRef.current = null;
       }
     };
-  }, [search, products, showCheckout, quickProduct]);
+  }, [search, products, showCheckout, quickProduct, tempModalState.open]);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
@@ -533,6 +534,7 @@ export function PosPage({
   const cartBaseQtyByProduct = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of activeCart.items) {
+      if (item.is_temporary || !item.product_id) continue;
       map.set(
         item.product_id,
         roundQty((map.get(item.product_id) || 0) + item.quantity * item.conversion_rate)
@@ -551,9 +553,9 @@ export function PosPage({
   const renderCartContent = (showHeader: boolean) => (
     <>
       {showHeader && (
-        <div className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
               <ShoppingCart className="h-4.5 w-4.5" />
             </div>
             <h2 className="text-lg font-extrabold text-slate-900">Giỏ hàng</h2>
@@ -562,21 +564,31 @@ export function PosPage({
             </span>
           </div>
 
-          {activeCart.items.length > 0 && (
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
-                  setEditingPriceKey(null);
-                  updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
-                }
-              }}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition"
+              onClick={() => setTempModalState({ open: true, promotingItem: null })}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-extrabold text-violet-700 hover:bg-violet-100 transition"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              Xóa giỏ
+              <PackagePlus className="h-3.5 w-3.5" />
+              + SP tạm
             </button>
-          )}
+            {activeCart.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
+                    setEditingPriceKey(null);
+                    updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
+                  }
+                }}
+                className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Xóa giỏ
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -624,18 +636,27 @@ export function PosPage({
 
       <div className="pos-scroll flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-2.5 bg-slate-50/40">
         {activeCart.items.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center text-slate-400">
-            <div className="mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+          <div className="flex h-56 flex-col items-center justify-center gap-2 text-slate-400">
+            <div className="mb-1 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
               <ShoppingCart className="h-6 w-6" />
             </div>
             <p className="text-sm font-bold text-slate-600">Giỏ hàng đang trống</p>
+            <button
+              type="button"
+              onClick={() => setTempModalState({ open: true, promotingItem: null })}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-xs font-extrabold text-violet-700 hover:bg-violet-100 transition"
+            >
+              <PackagePlus className="h-4 w-4" />
+              + Thêm sản phẩm tạm
+            </button>
             <p className="text-xs text-slate-400">Quét mã vạch hoặc chạm vào sản phẩm để thêm</p>
           </div>
         ) : (
           activeCart.items.map((item) => {
-            const product = products.find((p) => p.id === item.product_id);
-            const totalRequestedBase = cartBaseQtyByProduct.get(item.product_id) || 0;
-            const isOverStock = product ? totalRequestedBase > product.current_stock : false;
+            const isTemp = Boolean(item.is_temporary);
+            const product = isTemp ? undefined : products.find((p) => p.id === item.product_id);
+            const totalRequestedBase = isTemp ? 0 : cartBaseQtyByProduct.get(item.product_id) || 0;
+            const isOverStock = isTemp ? false : product ? totalRequestedBase > product.current_stock : false;
             const unitOptions = product
               ? [
                   { unit_name: product.base_unit, sell_price: product.sell_price },
@@ -662,7 +683,14 @@ export function PosPage({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
-                    <div className="text-base font-bold text-slate-900">{item.product_name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-base font-bold text-slate-900">{item.product_name}</span>
+                      {isTemp && (
+                        <span className="shrink-0 rounded-md border border-violet-200 bg-violet-100 px-1.5 py-0.5 text-[11px] font-extrabold text-violet-800">
+                          SP tạm
+                        </span>
+                      )}
+                    </div>
                     {isOverStock && product && (
                       <div className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 border border-orange-200">
                         <AlertTriangle className="h-3.5 w-3.5" />
@@ -670,14 +698,27 @@ export function PosPage({
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => updateItemQty(item.key, 0)}
-                    title="Xóa khỏi giỏ"
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
-                  >
-                    <Trash2 className="h-4.5 w-4.5" />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isTemp && (
+                      <button
+                        type="button"
+                        onClick={() => setTempModalState({ open: true, promotingItem: item })}
+                        title="Lưu sản phẩm tạm vào Kho hàng"
+                        className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-xs font-extrabold text-violet-700 hover:bg-violet-100 transition"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                        Lưu kho
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => updateItemQty(item.key, 0)}
+                      title="Xóa khỏi giỏ"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                    >
+                      <Trash2 className="h-4.5 w-4.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -774,17 +815,23 @@ export function PosPage({
 
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <select
-                      value={item.unit_name}
-                      onChange={(e) => changeItemUnit(item.key, e.target.value)}
-                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-sm font-bold text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
-                    >
-                      {unitOptions.map((u) => (
-                        <option key={u.unit_name} value={u.unit_name}>
-                          {u.unit_name} ({formatVND(u.sell_price)})
-                        </option>
-                      ))}
-                    </select>
+                    {isTemp ? (
+                      <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm font-bold text-slate-700">
+                        {item.unit_name}
+                      </span>
+                    ) : (
+                      <select
+                        value={item.unit_name}
+                        onChange={(e) => changeItemUnit(item.key, e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-sm font-bold text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      >
+                        {unitOptions.map((u) => (
+                          <option key={u.unit_name} value={u.unit_name}>
+                            {u.unit_name} ({formatVND(u.sell_price)})
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -1169,13 +1216,23 @@ export function PosPage({
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setMobileCartOpen(true)}
-              className="shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-200 active:scale-[0.98] transition"
-            >
-              Mở giỏ{carts.length > 1 ? ` (${carts.length})` : ''}
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTempModalState({ open: true, promotingItem: null })}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-extrabold text-violet-700 hover:bg-violet-100 active:scale-[0.98] transition"
+              >
+                <PackagePlus className="h-3.5 w-3.5" />
+                + SP tạm
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(true)}
+                className="shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-200 active:scale-[0.98] transition"
+              >
+                Mở giỏ{carts.length > 1 ? ` (${carts.length})` : ''}
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1196,6 +1253,14 @@ export function PosPage({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTempModalState({ open: true, promotingItem: null })}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-2 text-xs font-extrabold text-violet-700 hover:bg-violet-100 transition"
+              >
+                <PackagePlus className="h-3.5 w-3.5" />
+                + SP tạm
+              </button>
               {activeCart.items.length > 0 && (
                 <button
                   type="button"
@@ -1239,6 +1304,109 @@ export function PosPage({
         />
       )}
 
+      {tempModalState.open && (
+        <TempProductModal
+          categories={propCategories}
+          promotingItem={tempModalState.promotingItem}
+          onClose={() => setTempModalState({ open: false, promotingItem: null })}
+          onSubmitTemp={({ name, unitName, quantity, unitPrice, unitCost }) => {
+            if (tempModalState.promotingItem) {
+              const targetKey = tempModalState.promotingItem.key;
+              updateActiveCart((cart) => ({
+                ...cart,
+                items: cart.items.map((i) =>
+                  i.key === targetKey
+                    ? {
+                        ...i,
+                        product_name: name,
+                        unit_name: unitName,
+                        quantity,
+                        unit_price: unitPrice,
+                        original_unit_price: unitPrice,
+                        unit_cost: unitCost,
+                      }
+                    : i
+                ),
+              }));
+              onToast(`Đã cập nhật sản phẩm tạm: ${name}`);
+            } else {
+              const key = `temp__${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              updateActiveCart((cart) => ({
+                ...cart,
+                items: [
+                  ...cart.items,
+                  {
+                    key,
+                    product_id: '',
+                    product_name: name,
+                    unit_name: unitName,
+                    conversion_rate: 1,
+                    quantity,
+                    unit_price: unitPrice,
+                    original_unit_price: unitPrice,
+                    unit_cost: unitCost,
+                    allow_decimal: true,
+                    is_temporary: true,
+                  },
+                ],
+              }));
+              onToast(`Đã thêm sản phẩm tạm: ${name}`);
+            }
+            setTempModalState({ open: false, promotingItem: null });
+          }}
+          onSubmitInventory={async ({
+            name,
+            unitName,
+            quantity,
+            unitPrice,
+            unitCost,
+            category,
+            initialStock,
+            barcode,
+          }) => {
+            const created = await onCreateProduct({
+              name,
+              category,
+              base_unit: unitName,
+              cost_price: unitCost,
+              sell_price: unitPrice,
+              current_stock: initialStock,
+              min_stock: 0,
+              barcode,
+              is_quick_access: false,
+              allow_decimal: quantity % 1 !== 0,
+              units: [],
+            });
+            if (tempModalState.promotingItem) {
+              const targetKey = tempModalState.promotingItem.key;
+              updateActiveCart((cart) => ({
+                ...cart,
+                items: cart.items.map((i) =>
+                  i.key === targetKey
+                    ? {
+                        ...i,
+                        product_id: created.id,
+                        product_name: created.name,
+                        unit_name: created.base_unit,
+                        conversion_rate: 1,
+                        quantity,
+                        unit_price: created.sell_price,
+                        original_unit_price: created.sell_price,
+                        allow_decimal: created.allow_decimal,
+                        is_temporary: false,
+                        unit_cost: undefined,
+                      }
+                    : i
+                ),
+              }));
+            } else {
+              addToCart(created, created.base_unit, quantity);
+            }
+            setTempModalState({ open: false, promotingItem: null });
+          }}
+        />
+      )}
+
       {showCheckout && (
         <CheckoutModal
           subtotal={subtotal}
@@ -1250,10 +1418,17 @@ export function PosPage({
           onConfirm={async (params) => {
             await onCompleteOrder({
               items: activeCart.items.map((i) => ({
-                product_id: i.product_id,
+                product_id: i.is_temporary ? '' : i.product_id,
                 unit_name: i.unit_name,
                 quantity: i.quantity,
                 unit_price: i.unit_price,
+                ...(i.is_temporary
+                  ? {
+                      product_name: i.product_name,
+                      unit_cost: i.unit_cost,
+                      is_temporary: true,
+                    }
+                  : {}),
               })),
               discount_type: activeCart.discountType,
               discount_value: activeCart.discountValue,
@@ -1272,6 +1447,344 @@ export function PosPage({
           onClose={() => setShowCheckout(false)}
         />
       )}
+    </div>
+  );
+}
+
+const TEMP_UNIT_CHIPS = ['Cái', 'Gói', 'Chai', 'Hộp', 'Kg', 'Mét', 'Cuộn'];
+
+function TempProductModal({
+  categories,
+  promotingItem,
+  onClose,
+  onSubmitTemp,
+  onSubmitInventory,
+}: {
+  categories: string[];
+  promotingItem: CartItem | null;
+  onClose: () => void;
+  onSubmitTemp: (data: {
+    name: string;
+    unitName: string;
+    quantity: number;
+    unitPrice: number;
+    unitCost: number;
+  }) => void;
+  onSubmitInventory: (data: {
+    name: string;
+    unitName: string;
+    quantity: number;
+    unitPrice: number;
+    unitCost: number;
+    category: string;
+    initialStock: number;
+    barcode: string;
+  }) => Promise<void>;
+}) {
+  const categoryOptions = categories.length > 0 ? categories : ['Khác'];
+  const [name, setName] = useState(promotingItem?.product_name || '');
+  const [unitPrice, setUnitPrice] = useState(promotingItem?.unit_price || 0);
+  const [qtyDraft, setQtyDraft] = useState(formatQty(promotingItem?.quantity || 1));
+  const [unitName, setUnitName] = useState(promotingItem?.unit_name || 'Cái');
+  const [unitCost, setUnitCost] = useState(promotingItem?.unit_cost || 0);
+  const [saveToInventory, setSaveToInventory] = useState(Boolean(promotingItem));
+  const [category, setCategory] = useState(categoryOptions[0] || 'Khác');
+  const [initialStockDraft, setInitialStockDraft] = useState('0');
+  const [barcode, setBarcode] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, submitting]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Vui lòng nhập tên sản phẩm.');
+      return;
+    }
+    const parsedQty = parsePositiveQtyDraft(qtyDraft, true);
+    if (parsedQty === null || parsedQty <= 0) {
+      setError('Số lượng phải lớn hơn 0.');
+      return;
+    }
+    const safePrice = roundVND(unitPrice);
+    if (!Number.isFinite(safePrice) || safePrice < 0) {
+      setError('Giá bán không hợp lệ.');
+      return;
+    }
+    const safeCost = roundVND(Math.max(0, unitCost));
+    const safeUnit = unitName.trim() || 'Cái';
+
+    setError('');
+
+    if (!saveToInventory) {
+      onSubmitTemp({
+        name: trimmedName,
+        unitName: safeUnit,
+        quantity: roundQty(parsedQty),
+        unitPrice: safePrice,
+        unitCost: safeCost,
+      });
+      return;
+    }
+
+    const parsedStock = Number(initialStockDraft);
+    const safeInitialStock = Number.isFinite(parsedStock) && parsedStock >= 0 ? roundQty(parsedStock) : 0;
+
+    setSubmitting(true);
+    try {
+      await onSubmitInventory({
+        name: trimmedName,
+        unitName: safeUnit,
+        quantity: roundQty(parsedQty),
+        unitPrice: safePrice,
+        unitCost: safeCost,
+        category: category || 'Khác',
+        initialStock: safeInitialStock,
+        barcode: barcode.trim(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể lưu sản phẩm vào kho.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[1px] sm:p-4"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="temp-product-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl sm:max-w-md bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+              {promotingItem ? (
+                <BookmarkPlus className="h-5 w-5" />
+              ) : (
+                <PackagePlus className="h-5 w-5" />
+              )}
+            </div>
+            <h3
+              id="temp-product-modal-title"
+              className="truncate text-base sm:text-lg font-extrabold text-slate-900"
+            >
+              {promotingItem ? 'Lưu sản phẩm tạm vào Kho hàng' : 'Thêm sản phẩm tạm'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Đóng"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="pos-scroll flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-5">
+            {error && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                Tên sản phẩm <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                autoFocus
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="VD: Ống nhựa cắt lẻ, Dịch vụ giao hàng..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                Giá bán <span className="text-rose-500">*</span>
+              </label>
+              <VndInput
+                value={unitPrice}
+                onChange={setUnitPrice}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-extrabold text-slate-900 focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                  Số lượng
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={qtyDraft}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (!isValidQtyDraft(next, true)) return;
+                    setQtyDraft(next);
+                  }}
+                  placeholder="1"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-extrabold text-slate-900 tabular-nums focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                  Đơn vị
+                </label>
+                <input
+                  type="text"
+                  value={unitName}
+                  onChange={(e) => setUnitName(e.target.value)}
+                  placeholder="Cái"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {TEMP_UNIT_CHIPS.map((chip) => {
+                const active = unitName.trim().toLowerCase() === chip.toLowerCase();
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => setUnitName(chip)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      active
+                        ? 'bg-violet-600 text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                Giá vốn (tùy chọn)
+              </label>
+              <VndInput
+                value={unitCost}
+                onChange={setUnitCost}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 focus:border-violet-600 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+              />
+            </div>
+
+            <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 space-y-3">
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm font-extrabold text-violet-900">
+                <input
+                  type="checkbox"
+                  checked={saveToInventory}
+                  onChange={(e) => setSaveToInventory(e.target.checked)}
+                  className="h-4.5 w-4.5 rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+                />
+                <span>Lưu sản phẩm này vào Kho hàng</span>
+              </label>
+
+              {saveToInventory && (
+                <div className="space-y-3 border-t border-violet-200/70 pt-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Danh mục
+                      </label>
+                      <select
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-800 focus:border-violet-600 focus:outline-none"
+                      >
+                        {categoryOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                        Tồn kho ban đầu
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={initialStockDraft}
+                        onChange={(e) => setInitialStockDraft(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 tabular-nums focus:border-violet-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      Mã vạch (tùy chọn)
+                    </label>
+                    <input
+                      type="text"
+                      value={barcode}
+                      onChange={(e) => setBarcode(e.target.value)}
+                      placeholder="Quét hoặc nhập mã vạch..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-violet-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-violet-700 disabled:bg-slate-300 transition"
+            >
+              {submitting
+                ? 'Đang lưu...'
+                : saveToInventory
+                  ? 'Lưu vào kho & Thêm'
+                  : promotingItem
+                    ? 'Cập nhật SP tạm'
+                    : 'Thêm vào giỏ'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

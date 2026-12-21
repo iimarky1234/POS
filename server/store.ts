@@ -2117,6 +2117,44 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
     const touchedBatches = new Set<Batch>();
 
     for (const itemIn of input.items) {
+      const isTemp = Boolean(itemIn.is_temporary) || !String(itemIn.product_id || '').trim();
+      if (isTemp) {
+        const tempName = String(itemIn.product_name || '').trim();
+        if (!tempName) throw new Error('Thiếu tên sản phẩm tạm.');
+        const qty = roundQty(itemIn.quantity);
+        if (qty <= 0) throw new Error(`Số lượng không hợp lệ cho ${tempName}.`);
+        const unitPrice = roundVND(itemIn.unit_price ?? 0);
+        if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+          throw new Error(`Đơn giá không hợp lệ cho ${tempName}.`);
+        }
+        const unitCost = roundVND(Math.max(0, Number(itemIn.unit_cost) || 0));
+        const unitName = String(itemIn.unit_name || '').trim() || 'Cái';
+        const lineTotal = roundVND(qty * unitPrice);
+        const roundedItemCost = roundVND(qty * unitCost);
+        const lineProfit = roundVND(lineTotal - roundedItemCost);
+
+        subtotal += lineTotal;
+        totalCost += roundedItemCost;
+
+        createdItems.push({
+          id: newId('item'),
+          order_id: orderId,
+          order_code: orderCode,
+          product_id: '',
+          product_name: tempName,
+          unit_name: unitName,
+          conversion_rate: 1,
+          quantity: qty,
+          base_quantity: qty,
+          unit_price: unitPrice,
+          unit_cost: unitCost,
+          line_total: lineTotal,
+          line_profit: lineProfit,
+          batch_allocations: [],
+        });
+        continue;
+      }
+
       const product = products.find((p) => p.id === itemIn.product_id);
       if (!product) throw new Error(`Không tìm thấy sản phẩm (${itemIn.product_id}).`);
       const qty = roundQty(itemIn.quantity);
@@ -2506,7 +2544,8 @@ export async function getDashboardSummary(days: number = 7): Promise<DashboardSu
 
   for (const item of orderItems) {
     if (!completedOrderIds.has(item.order_id)) continue;
-    const existing = topMap.get(item.product_id) || {
+    const topKey = item.product_id || `temp:${normalizeVi(item.product_name)}:${item.unit_name}`;
+    const existing = topMap.get(topKey) || {
       product_id: item.product_id,
       product_name: item.product_name,
       base_unit: productMap.get(item.product_id)?.base_unit || item.unit_name,
@@ -2517,7 +2556,7 @@ export async function getDashboardSummary(days: number = 7): Promise<DashboardSu
     existing.total_qty = roundQty(existing.total_qty + item.base_quantity);
     existing.total_revenue = roundVND(existing.total_revenue + item.line_total);
     existing.total_profit = roundVND(existing.total_profit + item.line_profit);
-    topMap.set(item.product_id, existing);
+    topMap.set(topKey, existing);
   }
 
   const top_products = Array.from(topMap.values())

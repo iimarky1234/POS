@@ -722,8 +722,15 @@ export function App() {
                     customers={customers}
                     settings={settings}
                     uiScale={uiScale}
+                    categories={categories}
                     productLocations={productLocations}
                     onFindOnMap={handleFindOnMap}
+                    onCreateProduct={async (input) => {
+                      const created = await api.createProduct(input);
+                      await reloadResource('products');
+                      showToast(`Đã lưu sản phẩm "${created.name}" vào kho.`);
+                      return created;
+                    }}
                     onCreateCustomer={async (input) => {
                       const created = await api.createCustomer(input);
                       setCustomers((prev) => [...prev, created]);

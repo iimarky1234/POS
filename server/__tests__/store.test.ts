@@ -51,8 +51,10 @@ import {
   exportCsvResource,
   getCustomerDebtTransactions,
   getCustomers,
+  getDashboardSummary,
   getProductsWithDetails,
   getSettings,
+  getStockLogs,
   getStoreMap,
   getUploadsDir,
   importProductsCsv,
@@ -223,6 +225,126 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     customers = await getCustomers();
     lan = customers.find((c) => c.id === 'cust_03')!;
     expect(lan.total_debt).toBe(0);
+  });
+
+  it('supports temporary cart items without creating catalog products or stock logs, voids cleanly, and splits dashboard top_products', async () => {
+    const beforeProducts = await getProductsWithDetails();
+    const prod01Before = beforeProducts.find((p) => p.id === 'prod_01')!;
+    const beforeLogs = await getStockLogs();
+
+    const order = await createOrder({
+      items: [
+        {
+          product_id: '',
+          product_name: 'Ống nhựa cắt lẻ',
+          unit_name: 'Mét',
+          quantity: 2.5,
+          unit_price: 20000,
+          unit_cost: 12000,
+          is_temporary: true,
+        },
+        {
+          product_id: 'prod_01',
+          unit_name: 'Gói',
+          quantity: 2,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 100000,
+    });
+
+    const tempLine = order.items!.find((i) => i.product_name === 'Ống nhựa cắt lẻ')!;
+    const catalogLine = order.items!.find((i) => i.product_id === 'prod_01')!;
+    expect(tempLine).toMatchObject({
+      product_id: '',
+      product_name: 'Ống nhựa cắt lẻ',
+      unit_name: 'Mét',
+      conversion_rate: 1,
+      quantity: 2.5,
+      base_quantity: 2.5,
+      unit_price: 20000,
+      unit_cost: 12000,
+      line_total: 50000,
+      line_profit: 20000,
+      batch_allocations: [],
+    });
+    expect(order.total).toBe(50000 + catalogLine.line_total);
+    expect(order.profit).toBe(20000 + catalogLine.line_profit);
+
+    const afterProducts = await getProductsWithDetails();
+    expect(afterProducts.length).toBe(beforeProducts.length);
+    const prod01After = afterProducts.find((p) => p.id === 'prod_01')!;
+    expect(prod01After.current_stock).toBe(prod01Before.current_stock - 2);
+
+    const afterLogs = await getStockLogs();
+    const newLogs = afterLogs.slice(0, afterLogs.length - beforeLogs.length);
+    const orderLogs = afterLogs.filter((l) => l.ref_id === order.id);
+    expect(newLogs.length).toBe(1);
+    expect(orderLogs.length).toBe(1);
+    expect(orderLogs[0].product_id).toBe('prod_01');
+    expect(afterLogs.some((l) => l.product_name === 'Ống nhựa cắt lẻ')).toBe(false);
+
+    // Two distinct high-revenue temporary items to verify dashboard top_products splits them (not merged under '')
+    await createOrder({
+      items: [
+        {
+          product_id: '',
+          product_name: 'Dây điện cắt lẻ',
+          unit_name: 'Mét',
+          quantity: 10,
+          unit_price: 50000,
+          unit_cost: 30000,
+          is_temporary: true,
+        },
+        {
+          product_id: '',
+          product_name: 'Ống sắt phi 27',
+          unit_name: 'Mét',
+          quantity: 5,
+          unit_price: 80000,
+          unit_cost: 60000,
+          is_temporary: true,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 900000,
+    });
+
+    const summary = await getDashboardSummary(7);
+    const topWire = summary.top_products.find((t) => t.product_name === 'Dây điện cắt lẻ');
+    const topSteel = summary.top_products.find((t) => t.product_name === 'Ống sắt phi 27');
+    expect(topWire).toBeDefined();
+    expect(topSteel).toBeDefined();
+    expect(topWire?.total_revenue).toBe(500000);
+    expect(topWire?.total_profit).toBe(200000);
+    expect(topSteel?.total_revenue).toBe(400000);
+    expect(topSteel?.total_profit).toBe(100000);
+
+    // Voiding the mixed order restores prod_01 stock and leaves product count unchanged
+    await voidOrder(order.id, 'Khách đổi ý');
+    const afterVoidProducts = await getProductsWithDetails();
+    expect(afterVoidProducts.length).toBe(beforeProducts.length);
+    expect(afterVoidProducts.find((p) => p.id === 'prod_01')!.current_stock).toBe(
+      prod01Before.current_stock
+    );
+
+    // Missing product_name throws
+    await expect(
+      createOrder({
+        items: [
+          {
+            product_id: '',
+            product_name: '   ',
+            unit_name: 'Cái',
+            quantity: 1,
+            unit_price: 10000,
+            is_temporary: true,
+          },
+        ],
+        payment_method: 'cash',
+        paid_amount: 10000,
+      })
+    ).rejects.toThrow('Thiếu tên sản phẩm tạm.');
   });
 
   it('uses overridden temporary unit_price per order without changing catalog sell_price, allows 0, and rejects negative', async () => {
