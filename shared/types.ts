@@ -18,6 +18,7 @@ export interface Product {
   nearest_expiry_date: string;
   is_quick_access: boolean;
   allow_decimal: boolean;
+  image_url: string;
   created_at: string;
   updated_at: string;
 }
@@ -159,7 +160,7 @@ export interface StoreSettings {
   custom_categories: string[];
 }
 
-export type SyncResource = 'products' | 'customers' | 'orders' | 'settings' | 'all';
+export type SyncResource = 'products' | 'customers' | 'orders' | 'settings' | 'map' | 'all';
 
 export interface ServerSyncEvent {
   type: SyncResource;
@@ -251,6 +252,7 @@ export interface UpsertProductInput {
   nearest_expiry_date?: string;
   is_quick_access: boolean;
   allow_decimal: boolean;
+  image_url?: string;
   units: Array<{
     id?: string;
     unit_name: string;
@@ -300,4 +302,88 @@ export interface CsvImportResult {
 export interface BulkCreateProductsResult {
   created: ProductWithDetails[];
   errors: Array<{ index: number; barcode: string; name: string; reason: string }>;
+}
+
+export type MapBlockType = 'shelf' | 'fridge' | 'counter' | 'table' | 'storage' | 'wall' | 'entrance';
+export type MapBlockColor = 'blue' | 'emerald' | 'amber' | 'sky' | 'purple' | 'rose' | 'slate';
+
+export interface StoreMapConfig {
+  cols: number;
+  rows: number;
+}
+
+export interface MapBlock {
+  id: string;
+  name: string;
+  code: string;
+  type: MapBlockType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  tiers: number;
+  color: MapBlockColor;
+  note: string;
+  image_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductPlacement {
+  id: string;
+  product_id: string;
+  block_id: string;
+  tier: number;
+  slot_note: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoreMapData {
+  config: StoreMapConfig;
+  blocks: MapBlock[];
+  placements: ProductPlacement[];
+}
+
+export interface CreateMapBlockInput {
+  name: string;
+  code?: string;
+  type: MapBlockType;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  tiers?: number;
+  color?: MapBlockColor;
+  note?: string;
+  image_url?: string;
+}
+
+export interface UpdateMapBlockInput {
+  name?: string;
+  code?: string;
+  type?: MapBlockType;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  tiers?: number;
+  color?: MapBlockColor;
+  note?: string;
+  image_url?: string;
+}
+
+export interface CreatePlacementInput {
+  product_id: string;
+  block_id: string;
+  tier: number;
+  slot_note?: string;
+}
+
+export interface UpdatePlacementInput {
+  block_id?: string;
+  tier?: number;
+  slot_note?: string;
+  sort_order?: number;
 }

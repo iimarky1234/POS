@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
+  MapPin,
   Minus,
   Plus,
   Scale,
@@ -31,8 +32,10 @@ import type {
   StoreSettings,
   UiScale,
 } from '../../shared/types.ts';
+import { resolveAssetUrl } from '../api.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
+import type { ProductLocationInfo } from './StoreMapPage.tsx';
 
 export interface CartItem {
   key: string;
@@ -58,6 +61,8 @@ interface PosPageProps {
   customers: Customer[];
   settings: StoreSettings;
   uiScale: UiScale;
+  productLocations?: Record<string, ProductLocationInfo[]>;
+  onFindOnMap?: (productId: string) => void;
   onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
   onCompleteOrder: (params: {
     items: Array<{
@@ -128,6 +133,8 @@ export function PosPage({
   customers,
   settings,
   uiScale,
+  productLocations,
+  onFindOnMap,
   onCreateCustomer,
   onCompleteOrder,
   onToast,
@@ -548,6 +555,9 @@ export function PosPage({
                 const isExpiring = expDays !== null && expDays <= 30;
                 const isLow = p.current_stock <= p.min_stock;
                 const isNegative = p.current_stock <= 0;
+                const imgSrc = resolveAssetUrl(p.image_url);
+                const locs = productLocations?.[p.id] || [];
+                const primaryLoc = locs[0];
 
                 return (
                   <div
@@ -571,29 +581,56 @@ export function PosPage({
                             : 'border-slate-200 border-l-blue-500'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-1.5">
-                        <span className="line-clamp-2 text-sm font-bold text-slate-900 group-hover:text-blue-700">
-                          {p.name}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[0.6875rem] font-bold ${
-                            isNegative
-                              ? 'bg-orange-100 text-orange-800'
-                              : isLow
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-slate-100 text-slate-700'
+                    <div className="flex items-start gap-2.5">
+                      {imgSrc && (
+                        <img
+                          src={imgSrc}
+                          alt={p.name}
+                          loading="lazy"
+                          className={`shrink-0 rounded-lg border border-slate-200 object-cover ${
+                            uiScale === 'large' ? 'h-14 w-14' : 'h-12 w-12'
                           }`}
-                        >
-                          Tồn: {formatQty(p.current_stock)} {p.base_unit}
-                        </span>
-                        {isExpiring && expDays !== null && (
-                          <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[0.6875rem] font-bold text-rose-700">
-                            {expDays <= 0 ? 'Hết hạn!' : `HSD ${expDays}n`}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="line-clamp-2 text-sm font-bold text-slate-900 group-hover:text-blue-700">
+                            {p.name}
                           </span>
-                        )}
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[0.6875rem] font-bold ${
+                              isNegative
+                                ? 'bg-orange-100 text-orange-800'
+                                : isLow
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            Tồn: {formatQty(p.current_stock)} {p.base_unit}
+                          </span>
+                          {isExpiring && expDays !== null && (
+                            <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[0.6875rem] font-bold text-rose-700">
+                              {expDays <= 0 ? 'Hết hạn!' : `HSD ${expDays}n`}
+                            </span>
+                          )}
+                          {primaryLoc && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onFindOnMap?.(p.id);
+                              }}
+                              title="Tìm trên sơ đồ cửa hàng"
+                              className="inline-flex items-center gap-0.5 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[0.6875rem] font-extrabold text-blue-700 transition hover:bg-blue-100"
+                            >
+                              <MapPin className="h-2.5 w-2.5" />
+                              {primaryLoc.blockCode} • T{primaryLoc.tier}
+                              {locs.length > 1 ? ` +${locs.length - 1}` : ''}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 

@@ -6,6 +6,9 @@ import { startPosServer } from '../index.ts';
 import { closeDb } from '../store.ts';
 
 const TEST_TOKEN = 'test-secret-token';
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_BASE64}`;
 
 interface SseEvent {
   event: string;
@@ -326,6 +329,265 @@ describe('POS HTTP & SSE Server', () => {
       };
       expect(orderPayload.type).toBe('all');
       expect(orderPayload.client_id).toBe('client-b');
+    } finally {
+      await sse.close();
+    }
+  });
+
+  it('enforces auth, serves immutable uploads safely, blocks path traversal, and broadcasts product image sync', async () => {
+    const baseUrl = await bootServer();
+
+    const unauthUpload = await fetch(`${baseUrl}/api/products/prod_01/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_url: TINY_PNG_DATA_URL }),
+    });
+    expect(unauthUpload.status).toBe(401);
+
+    const sse = await openSseStream(`${baseUrl}/api/events`, TEST_TOKEN);
+    try {
+      expect((await sse.nextEvent()).event).toBe('connected');
+
+      const uploadRes = await fetch(`${baseUrl}/api/products/prod_01/image`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'Content-Type': 'application/json',
+          'X-Client-Id': 'img-client',
+        },
+        body: JSON.stringify({ data_url: TINY_PNG_DATA_URL }),
+      });
+      expect(uploadRes.status).toBe(200);
+      const uploadedProduct = (await uploadRes.json()) as { image_url: string };
+      expect(uploadedProduct.image_url.startsWith('/uploads/')).toBe(true);
+
+      const uploadEvt = await sse.nextEvent();
+      expect(uploadEvt.event).toBe('sync');
+      expect(JSON.parse(uploadEvt.data)).toMatchObject({
+        type: 'products',
+        client_id: 'img-client',
+      });
+
+      const publicRes = await fetch(`${baseUrl}${uploadedProduct.image_url}`);
+      expect(publicRes.status).toBe(200);
+      expect(publicRes.headers.get('cache-control')).toContain('immutable');
+      const pngBytes = Buffer.from(await publicRes.arrayBuffer());
+      expect(pngBytes.equals(Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(true);
+
+      const traversalRes = await fetch(`${baseUrl}/uploads/..%2Fpos.db`);
+      expect([400, 404]).toContain(traversalRes.status);
+      const traversalBody = await traversalRes.text();
+      expect(traversalBody).not.toContain('SQLite format 3');
+
+      const deleteRes = await fetch(`${baseUrl}/api/products/prod_01/image`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'X-Client-Id': 'img-client',
+        },
+      });
+      expect(deleteRes.status).toBe(200);
+      const deletedProduct = (await deleteRes.json()) as { image_url: string };
+      expect(deletedProduct.image_url).toBe('');
+
+      const deleteEvt = await sse.nextEvent();
+      expect(deleteEvt.event).toBe('sync');
+      expect(JSON.parse(deleteEvt.data)).toMatchObject({
+        type: 'products',
+        client_id: 'img-client',
+      });
+
+      const afterDeleteRes = await fetch(`${baseUrl}${uploadedProduct.image_url}`);
+      expect(afterDeleteRes.status).toBe(404);
+    } finally {
+      await sse.close();
+    }
+  });
+
+  it('protects store map endpoints, includes store_map in bootstrap, and streams SSE map sync events', async () => {
+    const baseUrl = await bootServer();
+
+    const unauthMap = await fetch(`${baseUrl}/api/map`);
+    expect(unauthMap.status).toBe(401);
+
+    const authHeaders = {
+      Authorization: `Bearer ${TEST_TOKEN}`,
+      'Content-Type': 'application/json',
+      'X-Client-Id': 'map-client',
+    };
+
+    const mapRes = await fetch(`${baseUrl}/api/map`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(mapRes.status).toBe(200);
+    const mapBody = (await mapRes.json()) as {
+      config: { cols: number; rows: number };
+      blocks: unknown[];
+      placements: unknown[];
+    };
+    expect(typeof mapBody.config.cols).toBe('number');
+    expect(typeof mapBody.config.rows).toBe('number');
+    expect(Array.isArray(mapBody.blocks)).toBe(true);
+    expect(Array.isArray(mapBody.placements)).toBe(true);
+
+    const bootstrapRes = await fetch(`${baseUrl}/api/bootstrap`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    expect(bootstrapRes.status).toBe(200);
+    const bootstrapBody = (await bootstrapRes.json()) as {
+      store_map?: { config: unknown; blocks: unknown[]; placements: unknown[] };
+    };
+    expect(bootstrapBody.store_map).toBeDefined();
+    expect(Array.isArray(bootstrapBody.store_map?.blocks)).toBe(true);
+    expect(Array.isArray(bootstrapBody.store_map?.placements)).toBe(true);
+
+    const sse = await openSseStream(`${baseUrl}/api/events`, TEST_TOKEN);
+    try {
+      expect((await sse.nextEvent()).event).toBe('connected');
+
+      const expectMapSync = async () => {
+        const evt = await sse.nextEvent();
+        expect(evt.event).toBe('sync');
+        expect(JSON.parse(evt.data)).toMatchObject({
+          type: 'map',
+          client_id: 'map-client',
+        });
+      };
+
+      const createBlockRes = await fetch(`${baseUrl}/api/map/blocks`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          name: 'Kệ SSE Test',
+          type: 'shelf',
+          tiers: 3,
+        }),
+      });
+      expect(createBlockRes.status).toBe(201);
+      const block = (await createBlockRes.json()) as { id: string; name: string };
+      await expectMapSync();
+
+      const updateBlockRes = await fetch(`${baseUrl}/api/map/blocks/${block.id}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({ name: 'Kệ SSE Đã Sửa' }),
+      });
+      expect(updateBlockRes.status).toBe(200);
+      expect(((await updateBlockRes.json()) as { name: string }).name).toBe('Kệ SSE Đã Sửa');
+      await expectMapSync();
+
+      const createPlacementRes = await fetch(`${baseUrl}/api/map/placements`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          product_id: 'prod_01',
+          block_id: block.id,
+          tier: 1,
+          slot_note: 'Mặt trước',
+        }),
+      });
+      expect(createPlacementRes.status).toBe(201);
+      const placement = (await createPlacementRes.json()) as { id: string };
+      await expectMapSync();
+
+      const deletePlacementRes = await fetch(`${baseUrl}/api/map/placements/${placement.id}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'X-Client-Id': 'map-client',
+        },
+      });
+      expect(deletePlacementRes.status).toBe(200);
+      await expectMapSync();
+
+      const deleteBlockRes = await fetch(`${baseUrl}/api/map/blocks/${block.id}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'X-Client-Id': 'map-client',
+        },
+      });
+      expect(deleteBlockRes.status).toBe(200);
+      await expectMapSync();
+    } finally {
+      await sse.close();
+    }
+  });
+
+  it('enforces auth, serves public uploads, and broadcasts SSE map sync for block images', async () => {
+    const baseUrl = await bootServer();
+
+    const createBlockRes = await fetch(`${baseUrl}/api/map/blocks`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TEST_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Kệ Ảnh HTTP',
+        type: 'shelf',
+        tiers: 2,
+      }),
+    });
+    expect(createBlockRes.status).toBe(201);
+    const block = (await createBlockRes.json()) as { id: string };
+
+    const unauthUpload = await fetch(`${baseUrl}/api/map/blocks/${block.id}/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data_url: TINY_PNG_DATA_URL }),
+    });
+    expect(unauthUpload.status).toBe(401);
+
+    const sse = await openSseStream(`${baseUrl}/api/events`, TEST_TOKEN);
+    try {
+      expect((await sse.nextEvent()).event).toBe('connected');
+
+      const uploadRes = await fetch(`${baseUrl}/api/map/blocks/${block.id}/image`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'Content-Type': 'application/json',
+          'X-Client-Id': 'blk-img-client',
+        },
+        body: JSON.stringify({ data_url: TINY_PNG_DATA_URL }),
+      });
+      expect(uploadRes.status).toBe(200);
+      const uploadedBlock = (await uploadRes.json()) as { image_url: string };
+      expect(uploadedBlock.image_url.startsWith('/uploads/')).toBe(true);
+
+      const uploadEvt = await sse.nextEvent();
+      expect(uploadEvt.event).toBe('sync');
+      expect(JSON.parse(uploadEvt.data)).toMatchObject({
+        type: 'map',
+        client_id: 'blk-img-client',
+      });
+
+      const publicRes = await fetch(`${baseUrl}${uploadedBlock.image_url}`);
+      expect(publicRes.status).toBe(200);
+      const pngBytes = Buffer.from(await publicRes.arrayBuffer());
+      expect(pngBytes.equals(Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(true);
+
+      const deleteRes = await fetch(`${baseUrl}/api/map/blocks/${block.id}/image`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${TEST_TOKEN}`,
+          'X-Client-Id': 'blk-img-client',
+        },
+      });
+      expect(deleteRes.status).toBe(200);
+      const deletedBlock = (await deleteRes.json()) as { image_url: string };
+      expect(deletedBlock.image_url).toBe('');
+
+      const deleteEvt = await sse.nextEvent();
+      expect(deleteEvt.event).toBe('sync');
+      expect(JSON.parse(deleteEvt.data)).toMatchObject({
+        type: 'map',
+        client_id: 'blk-img-client',
+      });
+
+      const afterDeleteRes = await fetch(`${baseUrl}${uploadedBlock.image_url}`);
+      expect(afterDeleteRes.status).toBe(404);
     } finally {
       await sse.close();
     }

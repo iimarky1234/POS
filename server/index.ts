@@ -14,10 +14,16 @@ import {
   bulkUpdateProducts,
   closeDb,
   createCustomer,
+  createMapBlock,
   createOrder,
   createProduct,
+  createProductPlacement,
   deleteCustomer,
+  deleteMapBlock,
+  deleteMapBlockImage,
   deleteProduct,
+  deleteProductImage,
+  deleteProductPlacement,
   ensureInitialized,
   exportCsvResource,
   getCustomerDebtTransactions,
@@ -28,13 +34,21 @@ import {
   getProductsWithDetails,
   getSettings,
   getStockLogs,
+  getStoreMap,
+  getUploadsDir,
   importProductsCsv,
   recordDebtPayment,
   resetDemoData,
+  saveMapBlockImage,
+  saveProductImage,
+  seedSampleStoreMap,
   stockInProduct,
   updateCustomer,
+  updateMapBlock,
   updateProduct,
+  updateProductPlacement,
   updateSettings,
+  updateStoreMapConfig,
   voidOrder,
 } from './store.ts';
 
@@ -83,6 +97,35 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
   app.use(cors());
   app.use(express.json({ limit: '10mb' }));
 
+  app.get('/uploads/:filename', (req, res) => {
+    const filename = req.params.filename;
+    if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
+      res.status(400).end();
+      return;
+    }
+    const uploadsDir = path.resolve(getUploadsDir());
+    const fullPath = path.resolve(uploadsDir, filename);
+    if (!fullPath.startsWith(uploadsDir + path.sep)) {
+      res.status(400).end();
+      return;
+    }
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).end();
+      return;
+    }
+    try {
+      if (!fs.statSync(fullPath).isFile()) {
+        res.status(404).end();
+        return;
+      }
+    } catch {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(fullPath);
+  });
+
   app.get('/api/health', (_req, res) => {
     const payload: HealthResponse = {
       ok: true,
@@ -120,13 +163,14 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
 
   app.get('/api/bootstrap', async (_req, res) => {
     try {
-      const [products, customers, orders, settings] = await Promise.all([
+      const [products, customers, orders, settings, store_map] = await Promise.all([
         getProductsWithDetails(),
         getCustomers(),
         getOrdersWithItems(),
         getSettings(),
+        getStoreMap(),
       ]);
-      res.json({ products, customers, orders, settings, data_dir: getDataDir() });
+      res.json({ products, customers, orders, settings, store_map, data_dir: getDataDir() });
     } catch (err) {
       handleError(res, err);
     }
@@ -252,6 +296,134 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
       const updated = await adjustProductStock(req.params.id, req.body);
       broadcastSyncEvent('products', getClientId(req));
       res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/products/:id/image', async (req, res) => {
+    try {
+      const updated = await saveProductImage(req.params.id, String(req.body?.data_url || ''));
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/products/:id/image', async (req, res) => {
+    try {
+      const updated = await deleteProductImage(req.params.id);
+      broadcastSyncEvent('products', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/map', async (_req, res) => {
+    try {
+      res.json(await getStoreMap());
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/map/config', async (req, res) => {
+    try {
+      const config = await updateStoreMapConfig(req.body || {});
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(config);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/map/blocks', async (req, res) => {
+    try {
+      const created = await createMapBlock(req.body || {});
+      broadcastSyncEvent('map', getClientId(req));
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/map/blocks/:id', async (req, res) => {
+    try {
+      const updated = await updateMapBlock(req.params.id, req.body || {});
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/map/blocks/:id', async (req, res) => {
+    try {
+      await deleteMapBlock(req.params.id);
+      broadcastSyncEvent('map', getClientId(req));
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/map/blocks/:id/image', async (req, res) => {
+    try {
+      const updated = await saveMapBlockImage(req.params.id, String(req.body?.data_url || ''));
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/map/blocks/:id/image', async (req, res) => {
+    try {
+      const updated = await deleteMapBlockImage(req.params.id);
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/map/placements', async (req, res) => {
+    try {
+      const created = await createProductPlacement(req.body || {});
+      broadcastSyncEvent('map', getClientId(req));
+      res.status(201).json(created);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.put('/api/map/placements/:id', async (req, res) => {
+    try {
+      const updated = await updateProductPlacement(req.params.id, req.body || {});
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/map/placements/:id', async (req, res) => {
+    try {
+      await deleteProductPlacement(req.params.id);
+      broadcastSyncEvent('map', getClientId(req));
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/map/seed-sample', async (req, res) => {
+    try {
+      const data = await seedSampleStoreMap(Boolean(req.body?.force));
+      broadcastSyncEvent('map', getClientId(req));
+      res.json(data);
     } catch (err) {
       handleError(res, err);
     }
@@ -390,14 +562,15 @@ export function createPosApp(options: CreatePosAppOptions): express.Express {
   app.post('/api/data/reset', async (req, res) => {
     try {
       await resetDemoData();
-      const [products, customers, orders, settings] = await Promise.all([
+      const [products, customers, orders, settings, store_map] = await Promise.all([
         getProductsWithDetails(),
         getCustomers(),
         getOrdersWithItems(),
         getSettings(),
+        getStoreMap(),
       ]);
       broadcastSyncEvent('all', getClientId(req));
-      res.json({ products, customers, orders, settings, data_dir: getDataDir() });
+      res.json({ products, customers, orders, settings, store_map, data_dir: getDataDir() });
     } catch (err) {
       handleError(res, err);
     }

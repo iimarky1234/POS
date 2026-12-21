@@ -17,28 +17,67 @@ import type {
   Batch,
   BatchAllocation,
   BulkCreateProductsResult,
+  CreateMapBlockInput,
   CreateOrderInput,
+  CreatePlacementInput,
   CsvImportResult,
   Customer,
   DashboardSummary,
   DebtPaymentInput,
   DebtTransaction,
+  MapBlock,
+  MapBlockColor,
+  MapBlockType,
   Order,
   OrderItem,
   Product,
+  ProductPlacement,
   ProductUnit,
   ProductWithDetails,
   StockAdjustmentInput,
   StockInInput,
   StockLog,
+  StoreMapConfig,
+  StoreMapData,
   StoreSettings,
+  UpdateMapBlockInput,
+  UpdatePlacementInput,
   UpsertProductInput,
 } from '../shared/types.ts';
 import { parseCsv, stringifyCsv } from './csv.ts';
-import { closeDb, getDataDir, getDb, getDbPath, runInTransaction } from './db.ts';
-import { buildSeedData } from './seed.ts';
+import { closeDb, getDataDir, getDb, getDbPath, getUploadsDir, runInTransaction } from './db.ts';
+import { buildSampleStoreMap, buildSeedData } from './seed.ts';
 
-export { closeDb, getDataDir, getDbPath };
+export { closeDb, getDataDir, getDbPath, getUploadsDir };
+
+const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+const MAX_PRODUCT_IMAGE_BYTES = 2 * 1024 * 1024;
+const PRODUCT_IMAGE_DATA_URL_RE = /^data:image\/(webp|jpeg|jpg|png);base64,([A-Za-z0-9+/=\r\n]+)$/;
+
+const VALID_MAP_BLOCK_TYPES = new Set<MapBlockType>([
+  'shelf',
+  'fridge',
+  'counter',
+  'table',
+  'storage',
+  'wall',
+  'entrance',
+]);
+const VALID_MAP_BLOCK_COLORS = new Set<MapBlockColor>([
+  'blue',
+  'emerald',
+  'amber',
+  'sky',
+  'purple',
+  'rose',
+  'slate',
+]);
+const DEFAULT_MAP_COLS = 24;
+const DEFAULT_MAP_ROWS = 16;
+const MIN_MAP_COLS = 12;
+const MAX_MAP_COLS = 40;
+const MIN_MAP_ROWS = 10;
+const MAX_MAP_ROWS = 30;
 
 export const HEADERS = {
   products: [
@@ -55,6 +94,7 @@ export const HEADERS = {
     'nearest_expiry_date',
     'is_quick_access',
     'allow_decimal',
+    'image_url',
     'created_at',
     'updated_at',
   ],
@@ -189,6 +229,7 @@ function parseProducts(rows: Record<string, unknown>[]): Product[] {
     nearest_expiry_date: str(r.nearest_expiry_date),
     is_quick_access: toBool(r.is_quick_access),
     allow_decimal: toBool(r.allow_decimal),
+    image_url: str(r.image_url),
     created_at: str(r.created_at),
     updated_at: str(r.updated_at),
   }));
@@ -398,8 +439,8 @@ function insertProducts(db: DatabaseSync, items: Product[]): void {
     INSERT INTO products (
       id, sku, barcode, name, category, base_unit, cost_price, sell_price,
       current_stock, min_stock, nearest_expiry_date, is_quick_access, allow_decimal,
-      created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      image_url, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const p of items) {
     stmt.run(
@@ -416,6 +457,7 @@ function insertProducts(db: DatabaseSync, items: Product[]): void {
       p.nearest_expiry_date,
       p.is_quick_access ? 1 : 0,
       p.allow_decimal ? 1 : 0,
+      p.image_url || '',
       p.created_at,
       p.updated_at
     );
@@ -583,8 +625,7 @@ function insertOrderItems(db: DatabaseSync, items: OrderItem[]): void {
 }
 
 function saveSettingsRows(db: DatabaseSync, settings: StoreSettings): void {
-  db.exec('DELETE FROM settings');
-  const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)');
+  const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
   for (const [key, value] of Object.entries(settings)) {
     const serialized =
       key === 'custom_categories'
@@ -594,8 +635,192 @@ function saveSettingsRows(db: DatabaseSync, settings: StoreSettings): void {
   }
 }
 
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function readMapConfig(db: DatabaseSync): StoreMapConfig {
+  const rows = db
+    .prepare("SELECT key, value FROM settings WHERE key IN ('map_grid_cols', 'map_grid_rows')")
+    .all() as Array<{ key: string; value: string }>;
+  const map: Record<string, string> = {};
+  for (const r of rows) {
+    map[r.key] = r.value;
+  }
+  return {
+    cols: clampInt(map.map_grid_cols, MIN_MAP_COLS, MAX_MAP_COLS, DEFAULT_MAP_COLS),
+    rows: clampInt(map.map_grid_rows, MIN_MAP_ROWS, MAX_MAP_ROWS, DEFAULT_MAP_ROWS),
+  };
+}
+
+function writeMapConfig(db: DatabaseSync, config: StoreMapConfig): void {
+  const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+  stmt.run('map_grid_cols', String(config.cols));
+  stmt.run('map_grid_rows', String(config.rows));
+}
+
+function parseMapBlocks(rows: Record<string, unknown>[]): MapBlock[] {
+  return rows.map((r) => {
+    const rawType = str(r.type) as MapBlockType;
+    const rawColor = str(r.color) as MapBlockColor;
+    return {
+      id: str(r.id),
+      name: str(r.name),
+      code: str(r.code),
+      type: VALID_MAP_BLOCK_TYPES.has(rawType) ? rawType : 'shelf',
+      x: Math.round(toNum(r.x, 0)),
+      y: Math.round(toNum(r.y, 0)),
+      w: Math.max(1, Math.round(toNum(r.w, 1))),
+      h: Math.max(1, Math.round(toNum(r.h, 1))),
+      tiers: clampInt(r.tiers, 0, 8, 3),
+      color: VALID_MAP_BLOCK_COLORS.has(rawColor) ? rawColor : 'blue',
+      note: str(r.note),
+      image_url: str(r.image_url),
+      created_at: str(r.created_at),
+      updated_at: str(r.updated_at),
+    };
+  });
+}
+
+function parseProductPlacements(rows: Record<string, unknown>[]): ProductPlacement[] {
+  return rows.map((r) => ({
+    id: str(r.id),
+    product_id: str(r.product_id),
+    block_id: str(r.block_id),
+    tier: Math.max(1, Math.round(toNum(r.tier, 1))),
+    slot_note: str(r.slot_note),
+    sort_order: Math.round(toNum(r.sort_order, 0)),
+    created_at: str(r.created_at),
+    updated_at: str(r.updated_at),
+  }));
+}
+
+function insertMapBlocks(db: DatabaseSync, items: MapBlock[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO map_blocks (
+      id, name, code, type, x, y, w, h, tiers, color, note, image_url, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const b of items) {
+    stmt.run(
+      b.id,
+      b.name,
+      b.code,
+      b.type,
+      b.x,
+      b.y,
+      b.w,
+      b.h,
+      b.tiers,
+      b.color,
+      b.note,
+      b.image_url || '',
+      b.created_at,
+      b.updated_at
+    );
+  }
+}
+
+function insertProductPlacements(db: DatabaseSync, items: ProductPlacement[]): void {
+  if (items.length === 0) return;
+  const stmt = db.prepare(`
+    INSERT INTO product_placements (
+      id, product_id, block_id, tier, slot_note, sort_order, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const p of items) {
+    stmt.run(
+      p.id,
+      p.product_id,
+      p.block_id,
+      p.tier,
+      p.slot_note,
+      p.sort_order,
+      p.created_at,
+      p.updated_at
+    );
+  }
+}
+
+function tryUnlinkUpload(imageUrl: string): void {
+  if (!imageUrl || !imageUrl.startsWith('/uploads/')) return;
+  const filename = imageUrl.slice('/uploads/'.length);
+  if (!SAFE_UPLOAD_FILENAME_RE.test(filename)) return;
+  const uploadsDir = path.resolve(getUploadsDir());
+  const fullPath = path.resolve(uploadsDir, filename);
+  if (!fullPath.startsWith(uploadsDir + path.sep)) return;
+  try {
+    fs.unlinkSync(fullPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== 'ENOENT') {
+      // Best-effort cleanup only
+    }
+  }
+}
+
+function validateAndWriteUpload(prefix: string, entityId: string, dataUrl: string): string {
+  const trimmed = String(dataUrl || '').trim();
+  const match = trimmed.match(PRODUCT_IMAGE_DATA_URL_RE);
+  if (!match) {
+    throw new Error('Định dạng ảnh không hợp lệ. Chỉ hỗ trợ PNG, JPEG hoặc WebP.');
+  }
+
+  const declaredType = match[1];
+  const base64Data = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(base64Data, 'base64');
+  if (buffer.length === 0) {
+    throw new Error('Dữ liệu ảnh trống.');
+  }
+  if (buffer.length > MAX_PRODUCT_IMAGE_BYTES) {
+    throw new Error('Dung lượng ảnh vượt quá giới hạn 2 MB.');
+  }
+
+  let ext: 'webp' | 'jpg' | 'png';
+  if (
+    declaredType === 'webp' &&
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    ext = 'webp';
+  } else if (
+    (declaredType === 'jpeg' || declaredType === 'jpg') &&
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  ) {
+    ext = 'jpg';
+  } else if (
+    declaredType === 'png' &&
+    buffer.length >= 4 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    ext = 'png';
+  } else {
+    throw new Error('Nội dung tệp ảnh không khớp với định dạng khai báo.');
+  }
+
+  const uploadsDir = getUploadsDir();
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  const safeId = entityId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'item';
+  const filename = `${prefix}_${safeId}_${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const fullPath = path.join(uploadsDir, filename);
+  fs.writeFileSync(fullPath, buffer);
+  return `/uploads/${filename}`;
+}
+
 function clearAllDataTables(db: DatabaseSync): void {
   db.exec(`
+    DELETE FROM product_placements;
+    DELETE FROM map_blocks;
     DELETE FROM order_items;
     DELETE FROM orders;
     DELETE FROM debt_transactions;
@@ -619,6 +844,9 @@ function writeSeedDataTx(db: DatabaseSync): void {
   insertOrders(db, seed.orders);
   insertOrderItems(db, seed.orderItems);
   saveSettingsRows(db, seed.settings);
+  writeMapConfig(db, seed.storeMap.config);
+  insertMapBlocks(db, seed.storeMap.blocks);
+  insertProductPlacements(db, seed.storeMap.placements);
   db.prepare("INSERT OR REPLACE INTO _meta (key, value) VALUES ('initialized', 'seeded')").run();
 }
 
@@ -695,10 +923,19 @@ export async function ensureInitialized(): Promise<void> {
 
 export async function resetDemoData(): Promise<void> {
   const db = getDb();
-  runInTransaction(db, () => {
+  const removedBlockImageUrls = runInTransaction(db, () => {
+    const blockImages = (
+      db.prepare("SELECT image_url FROM map_blocks WHERE image_url != ''").all() as Array<{
+        image_url: string;
+      }>
+    ).map((r) => r.image_url);
     clearAllDataTables(db);
     writeSeedDataTx(db);
+    return blockImages;
   });
+  for (const url of removedBlockImageUrls) {
+    tryUnlinkUpload(url);
+  }
 }
 
 export async function getProductsWithDetails(): Promise<ProductWithDetails[]> {
@@ -897,6 +1134,7 @@ export async function createProduct(input: UpsertProductInput): Promise<ProductW
       nearest_expiry_date: input.nearest_expiry_date || '',
       is_quick_access: Boolean(input.is_quick_access),
       allow_decimal: Boolean(input.allow_decimal),
+      image_url: input.image_url?.trim() || '',
       created_at: now,
       updated_at: now,
     };
@@ -1056,6 +1294,7 @@ export async function bulkCreateProducts(
         nearest_expiry_date: input.nearest_expiry_date || '',
         is_quick_access: Boolean(input.is_quick_access),
         allow_decimal: Boolean(input.allow_decimal),
+        image_url: input.image_url?.trim() || '',
         created_at: now,
         updated_at: now,
       };
@@ -1155,6 +1394,9 @@ export async function updateProduct(
     product.min_stock = roundQty(input.min_stock);
     product.is_quick_access = Boolean(input.is_quick_access);
     product.allow_decimal = Boolean(input.allow_decimal);
+    if (input.image_url !== undefined) {
+      product.image_url = input.image_url.trim();
+    }
     product.updated_at = new Date().toISOString();
 
     const updatedUnits: ProductUnit[] = (input.units || [])
@@ -1174,7 +1416,7 @@ export async function updateProduct(
       UPDATE products
       SET sku = ?, barcode = ?, name = ?, category = ?, base_unit = ?,
           cost_price = ?, sell_price = ?, min_stock = ?, nearest_expiry_date = ?,
-          is_quick_access = ?, allow_decimal = ?, updated_at = ?
+          is_quick_access = ?, allow_decimal = ?, image_url = ?, updated_at = ?
       WHERE id = ?
     `).run(
       product.sku,
@@ -1188,6 +1430,7 @@ export async function updateProduct(
       product.nearest_expiry_date,
       product.is_quick_access ? 1 : 0,
       product.allow_decimal ? 1 : 0,
+      product.image_url,
       product.updated_at,
       productId
     );
@@ -1206,30 +1449,150 @@ export async function updateProduct(
 export async function deleteProduct(productId: string): Promise<void> {
   await ensureInitialized();
   const db = getDb();
-  runInTransaction(db, () => {
-    const res = db.prepare('DELETE FROM products WHERE id = ?').run(productId);
-    if (res.changes === 0) {
+  const prevImageUrl = runInTransaction(db, () => {
+    const existing = db
+      .prepare('SELECT image_url FROM products WHERE id = ?')
+      .get(productId) as { image_url: string } | undefined;
+    if (!existing) {
       throw new Error('Không tìm thấy sản phẩm.');
     }
+    db.prepare('DELETE FROM products WHERE id = ?').run(productId);
+    return existing.image_url;
   });
+  tryUnlinkUpload(prevImageUrl);
 }
 
 export async function bulkDeleteProducts(productIds: string[]): Promise<{ deleted: number }> {
   await ensureInitialized();
   const db = getDb();
-  return runInTransaction(db, () => {
+  const { deleted, imageUrls } = runInTransaction(db, () => {
     const uniqueIds = Array.from(new Set(productIds.filter(Boolean)));
     if (uniqueIds.length === 0) {
       throw new Error('Chưa chọn sản phẩm nào để xóa.');
     }
     const placeholders = uniqueIds.map(() => '?').join(', ');
+    const rows = db
+      .prepare(`SELECT image_url FROM products WHERE id IN (${placeholders})`)
+      .all(...uniqueIds) as Array<{ image_url: string }>;
     const res = db.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).run(...uniqueIds);
-    const deleted = Number(res.changes);
-    if (deleted === 0) {
+    const deletedCount = Number(res.changes);
+    if (deletedCount === 0) {
       throw new Error('Không tìm thấy sản phẩm nào khớp để xóa.');
     }
-    return { deleted };
+    return { deleted: deletedCount, imageUrls: rows.map((r) => r.image_url) };
   });
+  for (const url of imageUrls) {
+    tryUnlinkUpload(url);
+  }
+  return { deleted };
+}
+
+export async function saveProductImage(
+  productId: string,
+  dataUrl: string
+): Promise<ProductWithDetails> {
+  await ensureInitialized();
+  const db = getDb();
+
+  const existingRow = db
+    .prepare('SELECT id, image_url FROM products WHERE id = ?')
+    .get(productId) as { id: string; image_url: string } | undefined;
+  if (!existingRow) {
+    throw new Error('Không tìm thấy sản phẩm.');
+  }
+
+  const nextImageUrl = validateAndWriteUpload('prod', productId, dataUrl);
+
+  let prevImageUrl = '';
+  let updated: ProductWithDetails;
+  try {
+    const result = runInTransaction(db, () => {
+      const row = db
+        .prepare('SELECT * FROM products WHERE id = ?')
+        .get(productId) as Record<string, unknown> | undefined;
+      if (!row) {
+        throw new Error('Không tìm thấy sản phẩm.');
+      }
+      const product = parseProducts([row])[0];
+      const oldUrl = product.image_url;
+      product.image_url = nextImageUrl;
+      product.updated_at = new Date().toISOString();
+
+      db.prepare('UPDATE products SET image_url = ?, updated_at = ? WHERE id = ?').run(
+        product.image_url,
+        product.updated_at,
+        productId
+      );
+
+      const units = parseUnits(
+        db
+          .prepare('SELECT * FROM product_units WHERE product_id = ?')
+          .all(productId) as Record<string, unknown>[]
+      );
+      const batches = sortBatchesFefo(
+        parseBatches(
+          db
+            .prepare('SELECT * FROM batches WHERE product_id = ? AND remaining_qty > 0')
+            .all(productId) as Record<string, unknown>[]
+        )
+      );
+
+      return { prevUrl: oldUrl, product: { ...product, units, batches } };
+    });
+    prevImageUrl = result.prevUrl;
+    updated = result.product;
+  } catch (err) {
+    tryUnlinkUpload(nextImageUrl);
+    throw err;
+  }
+
+  if (prevImageUrl && prevImageUrl !== nextImageUrl) {
+    tryUnlinkUpload(prevImageUrl);
+  }
+  return updated;
+}
+
+export async function deleteProductImage(productId: string): Promise<ProductWithDetails> {
+  await ensureInitialized();
+  const db = getDb();
+  const { prevUrl, product } = runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM products WHERE id = ?')
+      .get(productId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('Không tìm thấy sản phẩm.');
+    }
+    const parsed = parseProducts([row])[0];
+    const oldUrl = parsed.image_url;
+    parsed.image_url = '';
+    parsed.updated_at = new Date().toISOString();
+
+    db.prepare('UPDATE products SET image_url = ?, updated_at = ? WHERE id = ?').run(
+      '',
+      parsed.updated_at,
+      productId
+    );
+
+    const units = parseUnits(
+      db
+        .prepare('SELECT * FROM product_units WHERE product_id = ?')
+        .all(productId) as Record<string, unknown>[]
+    );
+    const batches = sortBatchesFefo(
+      parseBatches(
+        db
+          .prepare('SELECT * FROM batches WHERE product_id = ? AND remaining_qty > 0')
+          .all(productId) as Record<string, unknown>[]
+      )
+    );
+
+    return { prevUrl: oldUrl, product: { ...parsed, units, batches } };
+  });
+
+  if (prevUrl) {
+    tryUnlinkUpload(prevUrl);
+  }
+  return product;
 }
 
 export async function bulkUpdateProducts(
@@ -2170,6 +2533,7 @@ export async function importProductsCsv(
       const allowDecimal = parseBoolImport(
         pickCol(rawRow, ['allow_decimal', 'ban so le', 'cho phep le'])
       );
+      const imageUrl = pickCol(rawRow, ['image_url', 'anh', 'hinh anh']);
 
       const existing = products.find(
         (p) =>
@@ -2191,6 +2555,9 @@ export async function importProductsCsv(
         existing.min_stock = minStock;
         existing.is_quick_access = isQuickAccess;
         existing.allow_decimal = allowDecimal;
+        if (imageUrl) {
+          existing.image_url = imageUrl;
+        }
         if (expiryDate && !existing.nearest_expiry_date) {
           existing.nearest_expiry_date = expiryDate;
         }
@@ -2216,6 +2583,7 @@ export async function importProductsCsv(
         nearest_expiry_date: expiryDate,
         is_quick_access: isQuickAccess,
         allow_decimal: allowDecimal,
+        image_url: imageUrl,
         created_at: now,
         updated_at: now,
       };
@@ -2262,7 +2630,7 @@ export async function importProductsCsv(
         UPDATE products
         SET name = ?, barcode = ?, category = ?, base_unit = ?, cost_price = ?,
             sell_price = ?, min_stock = ?, is_quick_access = ?, allow_decimal = ?,
-            nearest_expiry_date = ?, updated_at = ?
+            image_url = ?, nearest_expiry_date = ?, updated_at = ?
         WHERE id = ?
       `);
       for (const p of updatedProducts) {
@@ -2276,6 +2644,7 @@ export async function importProductsCsv(
           p.min_stock,
           p.is_quick_access ? 1 : 0,
           p.allow_decimal ? 1 : 0,
+          p.image_url || '',
           p.nearest_expiry_date,
           p.updated_at,
           p.id
@@ -2378,4 +2747,594 @@ export async function exportCsvResource(
     filename: `${key}_${getTodayVN()}.csv`,
     content: stringifyCsv(HEADERS[key], rows),
   };
+}
+
+function generateBlockCode(name: string): string {
+  const normalized = normalizeVi(name)
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, ' ')
+    .trim();
+  if (!normalized) return 'BLK';
+  const words = normalized.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words
+      .map((w) => w[0])
+      .join('')
+      .slice(0, 4);
+  }
+  return words[0].slice(0, 4);
+}
+
+function blocksOverlap(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number }
+): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function findOpenBlockPosition(
+  existing: MapBlock[],
+  w: number,
+  h: number,
+  config: StoreMapConfig
+): { x: number; y: number } {
+  const maxX = Math.max(0, config.cols - w);
+  const maxY = Math.max(0, config.rows - h);
+  for (let y = 0; y <= maxY; y++) {
+    for (let x = 0; x <= maxX; x++) {
+      const candidate = { x, y, w, h };
+      if (!existing.some((b) => blocksOverlap(candidate, b))) {
+        return { x, y };
+      }
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
+function readStoreMapSync(db: DatabaseSync): StoreMapData {
+  const config = readMapConfig(db);
+  const blocks = parseMapBlocks(
+    db.prepare('SELECT * FROM map_blocks ORDER BY y ASC, x ASC, name ASC').all() as Record<
+      string,
+      unknown
+    >[]
+  );
+  const placements = parseProductPlacements(
+    db
+      .prepare('SELECT * FROM product_placements ORDER BY tier ASC, sort_order ASC, created_at ASC')
+      .all() as Record<string, unknown>[]
+  );
+  return { config, blocks, placements };
+}
+
+export async function getStoreMap(): Promise<StoreMapData> {
+  await ensureInitialized();
+  return readStoreMapSync(getDb());
+}
+
+export async function updateStoreMapConfig(
+  input: Partial<StoreMapConfig>
+): Promise<StoreMapConfig> {
+  await ensureInitialized();
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const current = readMapConfig(db);
+    const next: StoreMapConfig = {
+      cols:
+        input.cols !== undefined
+          ? clampInt(input.cols, MIN_MAP_COLS, MAX_MAP_COLS, current.cols)
+          : current.cols,
+      rows:
+        input.rows !== undefined
+          ? clampInt(input.rows, MIN_MAP_ROWS, MAX_MAP_ROWS, current.rows)
+          : current.rows,
+    };
+    writeMapConfig(db, next);
+    return next;
+  });
+}
+
+export async function createMapBlock(input: CreateMapBlockInput): Promise<MapBlock> {
+  await ensureInitialized();
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const name = String(input.name || '').trim();
+    if (!name) {
+      throw new Error('Vui lòng nhập tên khu vực/kệ hàng.');
+    }
+    if (!VALID_MAP_BLOCK_TYPES.has(input.type)) {
+      throw new Error('Loại khu vực không hợp lệ.');
+    }
+    const color: MapBlockColor =
+      input.color === undefined
+        ? 'blue'
+        : VALID_MAP_BLOCK_COLORS.has(input.color)
+          ? input.color
+          : (() => {
+              throw new Error('Màu sắc khu vực không hợp lệ.');
+            })();
+
+    const config = readMapConfig(db);
+    const w = clampInt(input.w, 1, config.cols, 4);
+    const h = clampInt(input.h, 1, config.rows, 2);
+    const defaultTiers = input.type === 'wall' || input.type === 'entrance' ? 0 : 3;
+    const tiers = clampInt(input.tiers, 0, 8, defaultTiers);
+
+    let x: number;
+    let y: number;
+    if (
+      input.x !== undefined &&
+      input.y !== undefined &&
+      Number.isFinite(Number(input.x)) &&
+      Number.isFinite(Number(input.y))
+    ) {
+      x = clampInt(input.x, 0, Math.max(0, config.cols - w), 0);
+      y = clampInt(input.y, 0, Math.max(0, config.rows - h), 0);
+    } else {
+      const existing = parseMapBlocks(
+        db.prepare('SELECT * FROM map_blocks').all() as Record<string, unknown>[]
+      );
+      const pos = findOpenBlockPosition(existing, w, h, config);
+      x = input.x !== undefined ? clampInt(input.x, 0, Math.max(0, config.cols - w), pos.x) : pos.x;
+      y = input.y !== undefined ? clampInt(input.y, 0, Math.max(0, config.rows - h), pos.y) : pos.y;
+    }
+
+    const code = String(input.code || '').trim() || generateBlockCode(name);
+    const now = new Date().toISOString();
+    const block: MapBlock = {
+      id: newId('blk'),
+      name,
+      code,
+      type: input.type,
+      x,
+      y,
+      w,
+      h,
+      tiers,
+      color,
+      note: String(input.note || '').trim(),
+      image_url: input.image_url?.trim() || '',
+      created_at: now,
+      updated_at: now,
+    };
+
+    insertMapBlocks(db, [block]);
+    return block;
+  });
+}
+
+export async function updateMapBlock(
+  id: string,
+  input: UpdateMapBlockInput
+): Promise<MapBlock> {
+  await ensureInitialized();
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM map_blocks WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('Không tìm thấy khu vực/kệ hàng.');
+    }
+
+    const current = parseMapBlocks([row])[0];
+    const config = readMapConfig(db);
+
+    const name = input.name !== undefined ? String(input.name).trim() : current.name;
+    if (!name) {
+      throw new Error('Tên khu vực/kệ hàng không được để trống.');
+    }
+
+    const type: MapBlockType =
+      input.type !== undefined
+        ? VALID_MAP_BLOCK_TYPES.has(input.type)
+          ? input.type
+          : (() => {
+              throw new Error('Loại khu vực không hợp lệ.');
+            })()
+        : current.type;
+
+    const color: MapBlockColor =
+      input.color !== undefined
+        ? VALID_MAP_BLOCK_COLORS.has(input.color)
+          ? input.color
+          : (() => {
+              throw new Error('Màu sắc khu vực không hợp lệ.');
+            })()
+        : current.color;
+
+    const w = input.w !== undefined ? clampInt(input.w, 1, config.cols, current.w) : clampInt(current.w, 1, config.cols, 1);
+    const h = input.h !== undefined ? clampInt(input.h, 1, config.rows, current.h) : clampInt(current.h, 1, config.rows, 1);
+    const x =
+      input.x !== undefined
+        ? clampInt(input.x, 0, Math.max(0, config.cols - w), current.x)
+        : clampInt(current.x, 0, Math.max(0, config.cols - w), 0);
+    const y =
+      input.y !== undefined
+        ? clampInt(input.y, 0, Math.max(0, config.rows - h), current.y)
+        : clampInt(current.y, 0, Math.max(0, config.rows - h), 0);
+    const tiers = input.tiers !== undefined ? clampInt(input.tiers, 0, 8, current.tiers) : current.tiers;
+    const code = input.code !== undefined ? String(input.code).trim() || current.code : current.code;
+    const note = input.note !== undefined ? String(input.note).trim() : current.note;
+    const image_url = input.image_url !== undefined ? input.image_url.trim() : current.image_url;
+    const now = new Date().toISOString();
+
+    if (tiers < current.tiers) {
+      if (tiers === 0) {
+        db.prepare('DELETE FROM product_placements WHERE block_id = ?').run(id);
+      } else {
+        const targetExistingRows = db
+          .prepare('SELECT product_id FROM product_placements WHERE block_id = ? AND tier = ?')
+          .all(id, tiers) as Array<{ product_id: string }>;
+        const occupiedProductIds = new Set(targetExistingRows.map((r) => r.product_id));
+
+        const overflowRows = db
+          .prepare(
+            'SELECT id, product_id FROM product_placements WHERE block_id = ? AND tier > ? ORDER BY tier ASC, sort_order ASC, created_at ASC'
+          )
+          .all(id, tiers) as Array<{ id: string; product_id: string }>;
+
+        const deleteOverflowStmt = db.prepare('DELETE FROM product_placements WHERE id = ?');
+        const moveOverflowStmt = db.prepare(
+          'UPDATE product_placements SET tier = ?, updated_at = ? WHERE id = ?'
+        );
+
+        for (const overflow of overflowRows) {
+          if (occupiedProductIds.has(overflow.product_id)) {
+            deleteOverflowStmt.run(overflow.id);
+          } else {
+            moveOverflowStmt.run(tiers, now, overflow.id);
+            occupiedProductIds.add(overflow.product_id);
+          }
+        }
+      }
+    }
+
+    const updated: MapBlock = {
+      ...current,
+      name,
+      code,
+      type,
+      x,
+      y,
+      w,
+      h,
+      tiers,
+      color,
+      note,
+      image_url,
+      updated_at: now,
+    };
+
+    db.prepare(`
+      UPDATE map_blocks
+      SET name = ?, code = ?, type = ?, x = ?, y = ?, w = ?, h = ?,
+          tiers = ?, color = ?, note = ?, image_url = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      updated.name,
+      updated.code,
+      updated.type,
+      updated.x,
+      updated.y,
+      updated.w,
+      updated.h,
+      updated.tiers,
+      updated.color,
+      updated.note,
+      updated.image_url,
+      updated.updated_at,
+      id
+    );
+
+    return updated;
+  });
+}
+
+export async function saveMapBlockImage(
+  blockId: string,
+  dataUrl: string
+): Promise<MapBlock> {
+  await ensureInitialized();
+  const db = getDb();
+
+  const existingRow = db
+    .prepare('SELECT id, image_url FROM map_blocks WHERE id = ?')
+    .get(blockId) as { id: string; image_url: string } | undefined;
+  if (!existingRow) {
+    throw new Error('Không tìm thấy khối trên sơ đồ.');
+  }
+
+  const nextImageUrl = validateAndWriteUpload('block', blockId, dataUrl);
+
+  let prevImageUrl = '';
+  let updated: MapBlock;
+  try {
+    const result = runInTransaction(db, () => {
+      const row = db
+        .prepare('SELECT * FROM map_blocks WHERE id = ?')
+        .get(blockId) as Record<string, unknown> | undefined;
+      if (!row) {
+        throw new Error('Không tìm thấy khối trên sơ đồ.');
+      }
+      const block = parseMapBlocks([row])[0];
+      const oldUrl = block.image_url;
+      block.image_url = nextImageUrl;
+      block.updated_at = new Date().toISOString();
+
+      db.prepare('UPDATE map_blocks SET image_url = ?, updated_at = ? WHERE id = ?').run(
+        block.image_url,
+        block.updated_at,
+        blockId
+      );
+
+      return { prevUrl: oldUrl, block };
+    });
+    prevImageUrl = result.prevUrl;
+    updated = result.block;
+  } catch (err) {
+    tryUnlinkUpload(nextImageUrl);
+    throw err;
+  }
+
+  if (prevImageUrl && prevImageUrl !== nextImageUrl) {
+    tryUnlinkUpload(prevImageUrl);
+  }
+  return updated;
+}
+
+export async function deleteMapBlockImage(blockId: string): Promise<MapBlock> {
+  await ensureInitialized();
+  const db = getDb();
+  const { prevUrl, block } = runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM map_blocks WHERE id = ?')
+      .get(blockId) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('Không tìm thấy khối trên sơ đồ.');
+    }
+    const parsed = parseMapBlocks([row])[0];
+    const oldUrl = parsed.image_url;
+    parsed.image_url = '';
+    parsed.updated_at = new Date().toISOString();
+
+    db.prepare('UPDATE map_blocks SET image_url = ?, updated_at = ? WHERE id = ?').run(
+      '',
+      parsed.updated_at,
+      blockId
+    );
+
+    return { prevUrl: oldUrl, block: parsed };
+  });
+
+  if (prevUrl) {
+    tryUnlinkUpload(prevUrl);
+  }
+  return block;
+}
+
+export async function deleteMapBlock(id: string): Promise<void> {
+  await ensureInitialized();
+  const db = getDb();
+  const prevImageUrl = runInTransaction(db, () => {
+    const existing = db
+      .prepare('SELECT image_url FROM map_blocks WHERE id = ?')
+      .get(id) as { image_url: string } | undefined;
+    if (!existing) {
+      throw new Error('Không tìm thấy khu vực/kệ hàng.');
+    }
+    db.prepare('DELETE FROM map_blocks WHERE id = ?').run(id);
+    return existing.image_url;
+  });
+  tryUnlinkUpload(prevImageUrl);
+}
+
+export async function createProductPlacement(
+  input: CreatePlacementInput
+): Promise<ProductPlacement> {
+  await ensureInitialized();
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const productId = String(input.product_id || '').trim();
+    const blockId = String(input.block_id || '').trim();
+    if (!productId || !blockId) {
+      throw new Error('Thiếu thông tin sản phẩm hoặc khu vực.');
+    }
+
+    const productExists = db
+      .prepare('SELECT id FROM products WHERE id = ?')
+      .get(productId) as { id: string } | undefined;
+    if (!productExists) {
+      throw new Error('Không tìm thấy sản phẩm.');
+    }
+
+    const blockRow = db
+      .prepare('SELECT * FROM map_blocks WHERE id = ?')
+      .get(blockId) as Record<string, unknown> | undefined;
+    if (!blockRow) {
+      throw new Error('Không tìm thấy khu vực/kệ hàng.');
+    }
+    const block = parseMapBlocks([blockRow])[0];
+    if (block.tiers < 1) {
+      throw new Error('Khu vực này không có tầng kệ để xếp hàng.');
+    }
+
+    const rawTier = Number(input.tier);
+    if (!Number.isFinite(rawTier)) {
+      throw new Error('Tầng kệ không hợp lệ.');
+    }
+    const tier = Math.trunc(rawTier);
+    if (tier < 1 || tier > block.tiers) {
+      throw new Error(`Tầng kệ phải từ 1 đến ${block.tiers}.`);
+    }
+
+    const now = new Date().toISOString();
+    const slotNote = input.slot_note !== undefined ? String(input.slot_note).trim() : undefined;
+
+    const existingRow = db
+      .prepare(
+        'SELECT * FROM product_placements WHERE product_id = ? AND block_id = ? AND tier = ?'
+      )
+      .get(productId, blockId, tier) as Record<string, unknown> | undefined;
+
+    if (existingRow) {
+      const existing = parseProductPlacements([existingRow])[0];
+      const nextNote = slotNote !== undefined ? slotNote : existing.slot_note;
+      db.prepare('UPDATE product_placements SET slot_note = ?, updated_at = ? WHERE id = ?').run(
+        nextNote,
+        now,
+        existing.id
+      );
+      return { ...existing, slot_note: nextNote, updated_at: now };
+    }
+
+    const maxOrderRow = db
+      .prepare(
+        'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM product_placements WHERE block_id = ? AND tier = ?'
+      )
+      .get(blockId, tier) as { max_order: number };
+
+    const placement: ProductPlacement = {
+      id: newId('plc'),
+      product_id: productId,
+      block_id: blockId,
+      tier,
+      slot_note: slotNote ?? '',
+      sort_order: Number(maxOrderRow.max_order) + 1,
+      created_at: now,
+      updated_at: now,
+    };
+
+    insertProductPlacements(db, [placement]);
+    return placement;
+  });
+}
+
+export async function updateProductPlacement(
+  id: string,
+  input: UpdatePlacementInput
+): Promise<ProductPlacement> {
+  await ensureInitialized();
+  const db = getDb();
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare('SELECT * FROM product_placements WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+    if (!row) {
+      throw new Error('Không tìm thấy vị trí xếp hàng.');
+    }
+
+    const current = parseProductPlacements([row])[0];
+    const targetBlockId =
+      input.block_id !== undefined ? String(input.block_id).trim() : current.block_id;
+
+    const blockRow = db
+      .prepare('SELECT * FROM map_blocks WHERE id = ?')
+      .get(targetBlockId) as Record<string, unknown> | undefined;
+    if (!blockRow) {
+      throw new Error('Không tìm thấy khu vực/kệ hàng.');
+    }
+    const block = parseMapBlocks([blockRow])[0];
+    if (block.tiers < 1) {
+      throw new Error('Khu vực này không có tầng kệ để xếp hàng.');
+    }
+
+    let targetTier = current.tier;
+    if (input.tier !== undefined) {
+      const rawTier = Number(input.tier);
+      if (!Number.isFinite(rawTier)) {
+        throw new Error('Tầng kệ không hợp lệ.');
+      }
+      targetTier = Math.trunc(rawTier);
+    }
+    if (targetTier < 1 || targetTier > block.tiers) {
+      throw new Error(`Tầng kệ phải từ 1 đến ${block.tiers}.`);
+    }
+
+    const conflict = db
+      .prepare(
+        'SELECT id FROM product_placements WHERE product_id = ? AND block_id = ? AND tier = ? AND id != ?'
+      )
+      .get(current.product_id, targetBlockId, targetTier, id) as { id: string } | undefined;
+    if (conflict) {
+      throw new Error('Sản phẩm đã được xếp ở tầng này của khu vực.');
+    }
+
+    const nextSlotNote =
+      input.slot_note !== undefined ? String(input.slot_note).trim() : current.slot_note;
+    const nextSortOrder =
+      input.sort_order !== undefined && Number.isFinite(Number(input.sort_order))
+        ? Math.round(Number(input.sort_order))
+        : current.sort_order;
+    const now = new Date().toISOString();
+
+    const updated: ProductPlacement = {
+      ...current,
+      block_id: targetBlockId,
+      tier: targetTier,
+      slot_note: nextSlotNote,
+      sort_order: nextSortOrder,
+      updated_at: now,
+    };
+
+    db.prepare(`
+      UPDATE product_placements
+      SET block_id = ?, tier = ?, slot_note = ?, sort_order = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      updated.block_id,
+      updated.tier,
+      updated.slot_note,
+      updated.sort_order,
+      updated.updated_at,
+      id
+    );
+
+    return updated;
+  });
+}
+
+export async function deleteProductPlacement(id: string): Promise<void> {
+  await ensureInitialized();
+  const db = getDb();
+  runInTransaction(db, () => {
+    const res = db.prepare('DELETE FROM product_placements WHERE id = ?').run(id);
+    if (res.changes === 0) {
+      throw new Error('Không tìm thấy vị trí xếp hàng.');
+    }
+  });
+}
+
+export async function seedSampleStoreMap(force = false): Promise<StoreMapData> {
+  await ensureInitialized();
+  const db = getDb();
+  const { map, removedImageUrls } = runInTransaction(db, () => {
+    let oldImageUrls: string[] = [];
+    if (!force) {
+      const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM map_blocks').get() as {
+        cnt: number;
+      };
+      if (countRow.cnt > 0) {
+        return { map: readStoreMapSync(db), removedImageUrls: oldImageUrls };
+      }
+    } else {
+      oldImageUrls = (
+        db.prepare("SELECT image_url FROM map_blocks WHERE image_url != ''").all() as Array<{
+          image_url: string;
+        }>
+      ).map((r) => r.image_url);
+      db.exec('DELETE FROM product_placements; DELETE FROM map_blocks;');
+    }
+
+    const productRows = db.prepare('SELECT id FROM products').all() as Array<{ id: string }>;
+    const sample = buildSampleStoreMap(productRows.map((p) => p.id));
+    writeMapConfig(db, sample.config);
+    insertMapBlocks(db, sample.blocks);
+    insertProductPlacements(db, sample.placements);
+    return { map: readStoreMapSync(db), removedImageUrls: oldImageUrls };
+  });
+  for (const url of removedImageUrls) {
+    tryUnlinkUpload(url);
+  }
+  return map;
 }

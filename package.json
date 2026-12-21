@@ -24,6 +24,7 @@
     "test": "node ./node_modules/vitest/vitest.mjs run"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",
@@ -33,6 +34,8 @@
     "recharts": "^2.15.3"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
     "@tailwindcss/vite": "^4.1.7",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",

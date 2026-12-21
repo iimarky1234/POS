@@ -2,20 +2,28 @@ import type {
   AiProvider,
   BarcodeLookupResult,
   BulkCreateProductsResult,
+  CreateMapBlockInput,
   CreateOrderInput,
+  CreatePlacementInput,
   CsvImportResult,
   Customer,
   DashboardSummary,
   DebtPaymentInput,
   DebtTransaction,
   HealthResponse,
+  MapBlock,
   Order,
+  ProductPlacement,
   ProductWithDetails,
   ServerSyncEvent,
   StockAdjustmentInput,
   StockInInput,
   StockLog,
+  StoreMapConfig,
+  StoreMapData,
   StoreSettings,
+  UpdateMapBlockInput,
+  UpdatePlacementInput,
   UpsertProductInput,
 } from '../shared/types.ts';
 import {
@@ -35,6 +43,20 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
 export function buildApiUrl(path: string, baseUrl?: string): string {
   const base = normalizeServerUrl(baseUrl ?? getActiveServerUrl());
   return base ? `${base}${path}` : path;
+}
+
+export function resolveAssetUrl(url: string | undefined | null): string {
+  if (!url) return '';
+  if (
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('data:')
+  ) {
+    return url;
+  }
+  const base = normalizeServerUrl(getActiveServerUrl());
+  if (!base) return url;
+  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
 }
 
 function getAuthHeaders(extra?: HeadersInit): Record<string, string> {
@@ -135,6 +157,7 @@ export interface BootstrapResponse {
   customers: Customer[];
   orders: Order[];
   settings: StoreSettings;
+  store_map: StoreMapData;
   data_dir?: string;
 }
 
@@ -406,6 +429,63 @@ export const api = {
     request<ProductWithDetails>(`/api/products/${id}/adjust`, {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+  uploadProductImage: (id: string, dataUrl: string) =>
+    request<ProductWithDetails>(`/api/products/${id}/image`, {
+      method: 'POST',
+      body: JSON.stringify({ data_url: dataUrl }),
+    }),
+  deleteProductImage: (id: string) =>
+    request<ProductWithDetails>(`/api/products/${id}/image`, {
+      method: 'DELETE',
+    }),
+  getStoreMap: () => request<StoreMapData>('/api/map'),
+  updateMapConfig: (input: Partial<StoreMapConfig>) =>
+    request<StoreMapConfig>('/api/map/config', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  createMapBlock: (input: CreateMapBlockInput) =>
+    request<MapBlock>('/api/map/blocks', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateMapBlock: (id: string, input: UpdateMapBlockInput) =>
+    request<MapBlock>(`/api/map/blocks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  deleteMapBlock: (id: string) =>
+    request<{ ok: boolean }>(`/api/map/blocks/${id}`, {
+      method: 'DELETE',
+    }),
+  uploadMapBlockImage: (id: string, dataUrl: string) =>
+    request<MapBlock>(`/api/map/blocks/${id}/image`, {
+      method: 'POST',
+      body: JSON.stringify({ data_url: dataUrl }),
+    }),
+  deleteMapBlockImage: (id: string) =>
+    request<MapBlock>(`/api/map/blocks/${id}/image`, {
+      method: 'DELETE',
+    }),
+  createPlacement: (input: CreatePlacementInput) =>
+    request<ProductPlacement>('/api/map/placements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updatePlacement: (id: string, input: UpdatePlacementInput) =>
+    request<ProductPlacement>(`/api/map/placements/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  deletePlacement: (id: string) =>
+    request<{ ok: boolean }>(`/api/map/placements/${id}`, {
+      method: 'DELETE',
+    }),
+  seedSampleMap: (force = false) =>
+    request<StoreMapData>('/api/map/seed-sample', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
     }),
   lookupBarcode: (barcode: string) =>
     request<BarcodeLookupResult>(`/api/barcode-lookup/${encodeURIComponent(barcode)}`),

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   Barcode,
+  Camera,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
@@ -11,8 +12,10 @@ import {
   Edit3,
   ExternalLink,
   History,
+  Image as ImageIcon,
   ListPlus,
   Loader2,
+  MapPin,
   PackagePlus,
   Plus,
   Search,
@@ -42,19 +45,24 @@ import type {
   StockLog,
   UpsertProductInput,
 } from '../../shared/types.ts';
-import { api } from '../api.ts';
+import { api, resolveAssetUrl } from '../api.ts';
 import { BulkAddProductsView } from '../components/BulkAddProductsView.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
+import { compressImageFileToDataUrl } from '../lib/imageUpload.ts';
+import type { ProductLocationInfo } from './StoreMapPage.tsx';
 
 interface InventoryPageProps {
   products: ProductWithDetails[];
   categories: string[];
   customCategories: string[];
+  productLocations?: Record<string, ProductLocationInfo[]>;
+  onFindOnMap?: (productId: string) => void;
+  onProductUpdated?: (updated: ProductWithDetails) => void;
   onAddCategory: (name: string) => Promise<string>;
   onDeleteCategory: (name: string) => Promise<void>;
   initialFilter?: 'all' | 'expiring' | 'low';
-  onCreateProduct: (input: UpsertProductInput) => Promise<void>;
+  onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
   onUpdateProduct: (id: string, input: UpsertProductInput) => Promise<void>;
   onDeleteProduct: (id: string) => Promise<void>;
   onBulkDelete: (ids: string[]) => Promise<void>;
@@ -72,6 +80,9 @@ export function InventoryPage({
   products,
   categories,
   customCategories,
+  productLocations,
+  onFindOnMap,
+  onProductUpdated,
   onAddCategory,
   onDeleteCategory,
   initialFilter = 'all',
@@ -639,6 +650,8 @@ export function InventoryPage({
                     const isLow = p.current_stock <= p.min_stock;
                     const isExpanded = expandedId === p.id;
                     const isSelected = selectedIds.has(p.id);
+                    const imgSrc = resolveAssetUrl(p.image_url);
+                    const locs = productLocations?.[p.id] || [];
 
                     return (
                       <Fragment key={p.id}>
@@ -674,20 +687,59 @@ export function InventoryPage({
                             <button
                               type="button"
                               onClick={() => setExpandedId(isExpanded ? null : p.id)}
-                              className="flex items-start gap-2 text-left"
+                              className="flex items-start gap-2.5 text-left"
                             >
                               {isExpanded ? (
-                                <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                                <ChevronUp className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
                               ) : (
-                                <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                                <ChevronDown className="mt-2.5 h-4 w-4 shrink-0 text-slate-400" />
                               )}
-                              <div>
+                              {imgSrc ? (
+                                <img
+                                  src={imgSrc}
+                                  alt={p.name}
+                                  loading="lazy"
+                                  className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300">
+                                  <ImageIcon className="h-4 w-4" />
+                                </div>
+                              )}
+                              <div className="min-w-0">
                                 <div className="font-bold text-slate-900">{p.name}</div>
                                 <div className="text-xs text-slate-500">
                                   {p.sku}
                                   {p.barcode ? ` • ${p.barcode}` : ' • Không mã vạch'}
                                   {p.units.length > 0 && ` • ${p.units.length} ĐV quy đổi`}
                                 </div>
+                                {locs.length > 0 && (
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {locs.map((loc, idx) => (
+                                      <span
+                                        key={`${loc.blockId}-${loc.tier}-${idx}`}
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onFindOnMap?.(p.id);
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.stopPropagation();
+                                            e.preventDefault();
+                                            onFindOnMap?.(p.id);
+                                          }
+                                        }}
+                                        title={`Xem trên sơ đồ: ${loc.blockName} • Tầng ${loc.tier}`}
+                                        className="inline-flex items-center gap-0.5 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[0.6875rem] font-extrabold text-blue-700 hover:bg-blue-100"
+                                      >
+                                        <MapPin className="h-2.5 w-2.5" />
+                                        {loc.blockCode} • T{loc.tier}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </button>
                           </td>
@@ -752,6 +804,16 @@ export function InventoryPage({
                                 <ClipboardCheck className="h-3.5 w-3.5" />
                                 Kiểm
                               </button>
+                              {onFindOnMap && (
+                                <button
+                                  type="button"
+                                  onClick={() => onFindOnMap(p.id)}
+                                  className="rounded-lg bg-blue-50 p-1.5 text-blue-700 hover:bg-blue-100"
+                                  title="Tìm trên sơ đồ"
+                                >
+                                  <MapPin className="h-4 w-4" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -867,14 +929,19 @@ export function InventoryPage({
           existingProducts={products}
           categories={categories}
           onAddCategory={onAddCategory}
+          onProductUpdated={onProductUpdated}
+          onToast={onToast}
           onSave={async (input) => {
             if (editingProduct === 'new') {
-              await onCreateProduct(input);
-            } else {
-              await onUpdateProduct(editingProduct.id, input);
+              const created = await onCreateProduct(input);
+              setEditingProduct(null);
+              setCloneSource(null);
+              return created;
             }
+            await onUpdateProduct(editingProduct.id, input);
             setEditingProduct(null);
             setCloneSource(null);
+            return undefined;
           }}
           onClose={() => {
             setEditingProduct(null);
@@ -1103,6 +1170,8 @@ function ProductFormModal({
   existingProducts,
   categories,
   onAddCategory,
+  onProductUpdated,
+  onToast,
   onSave,
   onClose,
 }: {
@@ -1111,7 +1180,9 @@ function ProductFormModal({
   existingProducts: ProductWithDetails[];
   categories: string[];
   onAddCategory: (name: string) => Promise<string>;
-  onSave: (input: UpsertProductInput) => Promise<void>;
+  onProductUpdated?: (updated: ProductWithDetails) => void;
+  onToast?: (msg: string) => void;
+  onSave: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
   onClose: () => void;
 }) {
   const template = product || initialTemplate;
@@ -1151,6 +1222,56 @@ function ProductFormModal({
   const [lookupStatus, setLookupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [lookupCandidates, setLookupCandidates] = useState<BarcodeCandidate[]>([]);
   const lastLookedUpRef = useRef<{ code: string; at: number } | null>(null);
+
+  const [currentImageUrl, setCurrentImageUrl] = useState(product?.image_url || '');
+  const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string>('');
+  const [imageWorking, setImageWorking] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  const previewImageSrc = pendingImageDataUrl || resolveAssetUrl(currentImageUrl);
+
+  const handleSelectImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError('');
+    setImageWorking(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (product) {
+        const updated = await api.uploadProductImage(product.id, dataUrl);
+        setCurrentImageUrl(updated.image_url);
+        onProductUpdated?.(updated);
+        onToast?.('Đã cập nhật ảnh sản phẩm.');
+      } else {
+        setPendingImageDataUrl(dataUrl);
+      }
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Không thể xử lý ảnh.');
+    } finally {
+      setImageWorking(false);
+    }
+  };
+
+  const handleDeleteImage = async () => {
+    setImageError('');
+    if (!product) {
+      setPendingImageDataUrl('');
+      return;
+    }
+    setImageWorking(true);
+    try {
+      const updated = await api.deleteProductImage(product.id);
+      setCurrentImageUrl(updated.image_url);
+      onProductUpdated?.(updated);
+      onToast?.('Đã xóa ảnh sản phẩm.');
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Không thể xóa ảnh sản phẩm.');
+    } finally {
+      setImageWorking(false);
+    }
+  };
 
   const categoryOptions = useMemo(
     () => normalizeCategoryList([...categories, category]),
@@ -1255,7 +1376,7 @@ function ProductFormModal({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSave({
+      const saved = await onSave({
         sku,
         barcode,
         name,
@@ -1270,6 +1391,18 @@ function ProductFormModal({
         allow_decimal: allowDecimal,
         units,
       });
+      if (!product && pendingImageDataUrl && saved?.id) {
+        try {
+          const withImage = await api.uploadProductImage(saved.id, pendingImageDataUrl);
+          onProductUpdated?.(withImage);
+        } catch (err) {
+          onToast?.(
+            err instanceof Error
+              ? `Đã lưu sản phẩm nhưng chưa tải được ảnh: ${err.message}`
+              : 'Đã lưu sản phẩm nhưng chưa tải được ảnh.'
+          );
+        }
+      }
     } finally {
       setSaving(false);
     }
@@ -1293,6 +1426,62 @@ function ProductFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
+              {previewImageSrc ? (
+                <img
+                  src={previewImageSrc}
+                  alt={name || 'Ảnh sản phẩm'}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <ImageIcon className="h-7 w-7 text-slate-300" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="text-sm font-bold text-slate-800">Ảnh sản phẩm</div>
+              <p className="text-xs text-slate-500">
+                Tự động nén ảnh trước khi lưu. Hiển thị trên màn hình Bán hàng và Sơ đồ kệ.
+              </p>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleSelectImageFile(e)}
+              />
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={imageWorking}
+                  onClick={() => imageInputRef.current?.click()}
+                  className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                >
+                  {imageWorking ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" />
+                  )}
+                  {imageWorking ? 'Đang xử lý...' : 'Chọn / Chụp ảnh'}
+                </button>
+                {previewImageSrc && (
+                  <button
+                    type="button"
+                    disabled={imageWorking}
+                    onClick={() => void handleDeleteImage()}
+                    className="flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Xóa ảnh
+                  </button>
+                )}
+              </div>
+              {imageError && (
+                <div className="text-xs font-semibold text-rose-600">{imageError}</div>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-bold text-slate-600">

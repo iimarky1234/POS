@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Map as MapIcon,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -17,6 +18,7 @@ import type {
   Order,
   ProductWithDetails,
   ServerSyncEvent,
+  StoreMapData,
   StoreSettings,
   SyncResource,
   UiScale,
@@ -36,8 +38,9 @@ import { DebtPage } from './pages/DebtPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
 import { OrdersPage } from './pages/OrdersPage.tsx';
 import { PosPage } from './pages/PosPage.tsx';
+import { StoreMapPage, type ProductLocationInfo } from './pages/StoreMapPage.tsx';
 
-type NavTab = 'pos' | 'inventory' | 'debt' | 'orders' | 'dashboard';
+type NavTab = 'pos' | 'inventory' | 'map' | 'debt' | 'orders' | 'dashboard';
 type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
 
 const UI_SCALE_STORAGE_KEY = 'pos_ui_scale';
@@ -46,9 +49,16 @@ const SIDEBAR_STORAGE_KEY = 'pos_sidebar_collapsed';
 const PAGE_TITLES: Record<NavTab, string> = {
   pos: 'Bán hàng tại quầy',
   inventory: 'Quản lý Kho hàng',
+  map: 'Sơ đồ cửa hàng & Kệ hàng',
   debt: 'Sổ nợ khách quen',
   orders: 'Lịch sử Đơn hàng',
   dashboard: 'Báo cáo & Thống kê',
+};
+
+const DEFAULT_STORE_MAP: StoreMapData = {
+  config: { cols: 24, rows: 16 },
+  blocks: [],
+  placements: [],
 };
 
 const DEFAULT_SETTINGS: StoreSettings = {
@@ -146,6 +156,8 @@ export function App() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
+  const [storeMap, setStoreMap] = useState<StoreMapData>(DEFAULT_STORE_MAP);
+  const [mapHighlightProductId, setMapHighlightProductId] = useState<string | null>(null);
   const [loading, setLoading] = useState(initialHasAuth);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
@@ -189,6 +201,7 @@ export function App() {
       setCustomers(data.customers);
       setOrders(data.orders);
       setSettings(data.settings);
+      setStoreMap(data.store_map ?? DEFAULT_STORE_MAP);
       setHasLoadedOnce(true);
       setSyncTick((t) => t + 1);
     } catch (err) {
@@ -224,12 +237,18 @@ export function App() {
           setSettings(nextSettings);
           break;
         }
+        case 'map': {
+          const nextMap = await api.getStoreMap();
+          setStoreMap(nextMap);
+          break;
+        }
         case 'all': {
           const data = await api.bootstrap();
           setProducts(data.products);
           setCustomers(data.customers);
           setOrders(data.orders);
           setSettings(data.settings);
+          setStoreMap(data.store_map ?? DEFAULT_STORE_MAP);
           setHasLoadedOnce(true);
           setSyncTick((t) => t + 1);
           break;
@@ -297,6 +316,38 @@ export function App() {
     () => customers.reduce((sum, c) => sum + c.total_debt, 0),
     [customers]
   );
+
+  const handleFindOnMap = useCallback((productId: string) => {
+    setMapHighlightProductId(productId);
+    setActiveTab('map');
+  }, []);
+
+  const handleProductUpdated = useCallback((updated: ProductWithDetails) => {
+    setProducts((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item))
+    );
+  }, []);
+
+  const productLocations = useMemo(() => {
+    const blockById = new Map(storeMap.blocks.map((b) => [b.id, b]));
+    const result: Record<string, ProductLocationInfo[]> = {};
+    for (const pl of storeMap.placements) {
+      const block = blockById.get(pl.block_id);
+      if (!block) continue;
+      if (!result[pl.product_id]) result[pl.product_id] = [];
+      result[pl.product_id].push({
+        blockId: block.id,
+        blockCode: block.code,
+        blockName: block.name,
+        tier: pl.tier,
+        slotNote: pl.slot_note,
+      });
+    }
+    for (const list of Object.values(result)) {
+      list.sort((a, b) => a.blockCode.localeCompare(b.blockCode) || a.tier - b.tier);
+    }
+    return result;
+  }, [storeMap.blocks, storeMap.placements]);
 
   const categories = useMemo(
     () => mergeProductCategories(settings.custom_categories, products),
@@ -435,6 +486,7 @@ export function App() {
               [
                 { id: 'pos', label: 'Bán hàng', icon: ShoppingBag },
                 { id: 'inventory', label: 'Kho hàng', icon: Package },
+                { id: 'map', label: 'Sơ đồ', icon: MapIcon },
                 { id: 'debt', label: 'Sổ nợ', icon: BookOpen },
                 { id: 'orders', label: 'Đơn hàng', icon: Receipt },
                 { id: 'dashboard', label: 'Báo cáo', icon: BarChart3 },
@@ -599,6 +651,7 @@ export function App() {
                 [
                   { id: 'pos', label: 'Bán hàng', icon: ShoppingBag },
                   { id: 'inventory', label: 'Kho hàng', icon: Package },
+                  { id: 'map', label: 'Sơ đồ', icon: MapIcon },
                   { id: 'debt', label: 'Sổ nợ', icon: BookOpen },
                   { id: 'orders', label: 'Đơn hàng', icon: Receipt },
                   { id: 'dashboard', label: 'Báo cáo', icon: BarChart3 },
@@ -629,7 +682,13 @@ export function App() {
           </header>
 
           {/* Main Content */}
-          <main className="mx-auto w-full max-w-[1680px] flex-1 p-4">
+          <main
+            className={
+              activeTab === 'map'
+                ? 'flex w-full flex-1 flex-col overflow-hidden p-2 sm:p-3'
+                : 'mx-auto w-full max-w-[1680px] flex-1 p-4'
+            }
+          >
             {!hasLoadedOnce && loading && products.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-16 text-center text-base font-bold text-slate-500">
                 Đang tải dữ liệu từ máy chủ...
@@ -642,6 +701,8 @@ export function App() {
                     customers={customers}
                     settings={settings}
                     uiScale={uiScale}
+                    productLocations={productLocations}
+                    onFindOnMap={handleFindOnMap}
                     onCreateCustomer={async (input) => {
                       const created = await api.createCustomer(input);
                       setCustomers((prev) => [...prev, created]);
@@ -668,13 +729,17 @@ export function App() {
                     products={products}
                     categories={categories}
                     customCategories={settings.custom_categories}
+                    productLocations={productLocations}
+                    onFindOnMap={handleFindOnMap}
+                    onProductUpdated={handleProductUpdated}
                     onAddCategory={handleAddCategory}
                     onDeleteCategory={handleDeleteCategory}
                     initialFilter={inventoryFilter}
                     onCreateProduct={async (input) => {
-                      await api.createProduct(input);
+                      const created = await api.createProduct(input);
                       await loadAll();
                       showToast('Đã thêm sản phẩm mới vào kho.');
+                      return created;
                     }}
                     onUpdateProduct={async (id, input) => {
                       await api.updateProduct(id, input);
@@ -710,6 +775,18 @@ export function App() {
                       await loadAll();
                       showToast('Đã nhập danh sách sản phẩm từ CSV.');
                     }}
+                    onToast={showToast}
+                  />
+                )}
+
+                {activeTab === 'map' && (
+                  <StoreMapPage
+                    storeMap={storeMap}
+                    products={products}
+                    highlightProductId={mapHighlightProductId}
+                    onClearHighlight={() => setMapHighlightProductId(null)}
+                    onMapUpdated={setStoreMap}
+                    onProductUpdated={handleProductUpdated}
                     onToast={showToast}
                   />
                 )}
@@ -805,6 +882,8 @@ export function App() {
               setCustomers(data.customers);
               setOrders(data.orders);
               setSettings(data.settings);
+              setStoreMap(data.store_map ?? DEFAULT_STORE_MAP);
+              setMapHighlightProductId(null);
               setSyncTick((t) => t + 1);
               showToast('Đã khôi phục dữ liệu mẫu.');
             }}

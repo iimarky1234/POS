@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS products (
   nearest_expiry_date TEXT NOT NULL,
   is_quick_access INTEGER NOT NULL DEFAULT 0,
   allow_decimal INTEGER NOT NULL DEFAULT 0,
+  image_url TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -140,6 +141,37 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS map_blocks (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL,
+  type TEXT NOT NULL,
+  x INTEGER NOT NULL,
+  y INTEGER NOT NULL,
+  w INTEGER NOT NULL,
+  h INTEGER NOT NULL,
+  tiers INTEGER NOT NULL DEFAULT 3,
+  color TEXT NOT NULL DEFAULT 'blue',
+  note TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS product_placements (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  block_id TEXT NOT NULL REFERENCES map_blocks(id) ON DELETE CASCADE,
+  tier INTEGER NOT NULL DEFAULT 1,
+  slot_note TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(product_id, block_id, tier)
+);
+CREATE INDEX IF NOT EXISTS idx_product_placements_block_id ON product_placements(block_id);
+CREATE INDEX IF NOT EXISTS idx_product_placements_product_id ON product_placements(product_id);
 `;
 
 export function getDataDir(): string {
@@ -148,6 +180,10 @@ export function getDataDir(): string {
 
 export function getDbPath(): string {
   return process.env.POS_DB_PATH || path.join(getDataDir(), 'pos.db');
+}
+
+export function getUploadsDir(): string {
+  return path.join(getDataDir(), 'uploads');
 }
 
 /**
@@ -183,6 +219,14 @@ export function getDb(): DatabaseSync {
   try {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     db.exec(SCHEMA_SQL);
+    const productCols = db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>;
+    if (!productCols.some((c) => c.name === 'image_url')) {
+      db.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+    }
+    const mapBlockCols = db.prepare('PRAGMA table_info(map_blocks)').all() as Array<{ name: string }>;
+    if (!mapBlockCols.some((c) => c.name === 'image_url')) {
+      db.exec("ALTER TABLE map_blocks ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
+    }
   } catch (err) {
     try {
       db.close();

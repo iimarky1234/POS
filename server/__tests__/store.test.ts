@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   getBarcodeAutoSubmitDelayMs,
@@ -29,28 +30,46 @@ import {
   parseAiBarcodeJson,
 } from '../barcodeLookup.ts';
 import { parseCsv, stringifyCsv, UTF8_BOM, writeCsvAtomic } from '../csv.ts';
+import { getDb } from '../db.ts';
 import {
   HEADERS,
   bulkCreateProducts,
   bulkDeleteProducts,
   bulkUpdateProducts,
   closeDb,
+  createMapBlock,
   createOrder,
   createProduct,
+  createProductPlacement,
   deleteCustomer,
+  deleteMapBlock,
+  deleteMapBlockImage,
+  deleteProduct,
+  deleteProductImage,
   ensureInitialized,
   exportCsvResource,
   getCustomerDebtTransactions,
   getCustomers,
   getProductsWithDetails,
   getSettings,
+  getStoreMap,
+  getUploadsDir,
   importProductsCsv,
   recordDebtPayment,
   resetDemoData,
+  saveMapBlockImage,
+  saveProductImage,
+  seedSampleStoreMap,
   stockInProduct,
+  updateMapBlock,
   updateSettings,
+  updateStoreMapConfig,
   voidOrder,
 } from '../store.ts';
+
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const TINY_PNG_DATA_URL = `data:image/png;base64,${TINY_PNG_BASE64}`;
 
 describe('Shared formatting, Vietnamese search & VietQR', () => {
   it('formats VND with dot thousand separator and no decimals', () => {
@@ -747,5 +766,379 @@ describe('SQLite Store: ensureInitialized & Legacy CSV Migration', () => {
     await expect(fs.access(path.join(tmpDir, 'pos.db'))).resolves.toBeUndefined();
     const products = await getProductsWithDetails();
     expect(products.length).toBeGreaterThan(0);
+  });
+
+  it('migrates a legacy SQLite DB missing products.image_url while preserving existing rows', async () => {
+    const legacyDbPath = path.join(tmpDir, 'legacy-pos.db');
+    const savedDbPath = process.env.POS_DB_PATH;
+    const legacyDb = new DatabaseSync(legacyDbPath);
+    try {
+      legacyDb.exec(`
+        CREATE TABLE _meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        INSERT INTO _meta (key, value) VALUES ('initialized', '1');
+
+        CREATE TABLE products (
+          id TEXT PRIMARY KEY,
+          sku TEXT NOT NULL,
+          barcode TEXT NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          base_unit TEXT NOT NULL,
+          cost_price REAL NOT NULL,
+          sell_price REAL NOT NULL,
+          current_stock REAL NOT NULL,
+          min_stock REAL NOT NULL,
+          nearest_expiry_date TEXT NOT NULL,
+          is_quick_access INTEGER NOT NULL DEFAULT 0,
+          allow_decimal INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        INSERT INTO products (
+          id, sku, barcode, name, category, base_unit,
+          cost_price, sell_price, current_stock, min_stock,
+          nearest_expiry_date, is_quick_access, allow_decimal,
+          created_at, updated_at
+        ) VALUES (
+          'prod_legacy_1', 'LEG01', '8934563138165', 'Sản phẩm cũ', 'Khác', 'Gói',
+          5000, 8000, 15, 3, '', 0, 0,
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+        );
+      `);
+    } finally {
+      legacyDb.close();
+    }
+
+    process.env.POS_DB_PATH = legacyDbPath;
+    closeDb();
+    try {
+      const db = getDb();
+      const cols = db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>;
+      expect(cols.some((c) => c.name === 'image_url')).toBe(true);
+
+      const products = await getProductsWithDetails();
+      expect(products).toHaveLength(1);
+      expect(products[0]).toMatchObject({
+        id: 'prod_legacy_1',
+        sku: 'LEG01',
+        name: 'Sản phẩm cũ',
+        sell_price: 8000,
+        current_stock: 15,
+        image_url: '',
+      });
+    } finally {
+      closeDb();
+      if (savedDbPath === undefined) {
+        delete process.env.POS_DB_PATH;
+      } else {
+        process.env.POS_DB_PATH = savedDbPath;
+      }
+    }
+  });
+
+  it('migrates a legacy SQLite DB missing map_blocks.image_url while preserving existing blocks', async () => {
+    const legacyDbPath = path.join(tmpDir, 'legacy-map.db');
+    const savedDbPath = process.env.POS_DB_PATH;
+    const legacyDb = new DatabaseSync(legacyDbPath);
+    try {
+      legacyDb.exec(`
+        CREATE TABLE _meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        INSERT INTO _meta (key, value) VALUES ('initialized', '1');
+
+        CREATE TABLE map_blocks (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          code TEXT NOT NULL,
+          type TEXT NOT NULL,
+          x INTEGER NOT NULL,
+          y INTEGER NOT NULL,
+          w INTEGER NOT NULL,
+          h INTEGER NOT NULL,
+          tiers INTEGER NOT NULL DEFAULT 3,
+          color TEXT NOT NULL DEFAULT 'blue',
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        INSERT INTO map_blocks (
+          id, name, code, type, x, y, w, h, tiers, color, note, created_at, updated_at
+        ) VALUES (
+          'blk_legacy_1', 'Kệ cũ', 'KC1', 'shelf', 1, 2, 4, 2, 3, 'blue', 'Ghi chú cũ',
+          '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+        );
+      `);
+    } finally {
+      legacyDb.close();
+    }
+
+    process.env.POS_DB_PATH = legacyDbPath;
+    closeDb();
+    try {
+      const db = getDb();
+      const cols = db.prepare('PRAGMA table_info(map_blocks)').all() as Array<{ name: string }>;
+      expect(cols.some((c) => c.name === 'image_url')).toBe(true);
+
+      const storeMap = await getStoreMap();
+      expect(storeMap.blocks).toHaveLength(1);
+      expect(storeMap.blocks[0]).toMatchObject({
+        id: 'blk_legacy_1',
+        name: 'Kệ cũ',
+        code: 'KC1',
+        type: 'shelf',
+        note: 'Ghi chú cũ',
+        image_url: '',
+      });
+    } finally {
+      closeDb();
+      if (savedDbPath === undefined) {
+        delete process.env.POS_DB_PATH;
+      } else {
+        process.env.POS_DB_PATH = savedDbPath;
+      }
+    }
+  });
+});
+
+describe('SQLite Store: Product Images & Store Map', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'taphoa-pos-map-test-'));
+    process.env.POS_DATA_DIR = tmpDir;
+    delete process.env.POS_DB_PATH;
+    closeDb();
+    await resetDemoData();
+  });
+
+  afterEach(async () => {
+    closeDb();
+    delete process.env.POS_DATA_DIR;
+    delete process.env.POS_DB_PATH;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('uploads valid PNG images, rejects spoofed or unsupported MIME data, and cleans up files on delete', async () => {
+    const saved = await saveProductImage('prod_01', TINY_PNG_DATA_URL);
+    expect(saved.image_url.startsWith('/uploads/')).toBe(true);
+
+    const filename = path.basename(saved.image_url);
+    const filePath = path.join(getUploadsDir(), filename);
+    const diskBytes = await fs.readFile(filePath);
+    expect(diskBytes.equals(Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(true);
+
+    await expect(
+      saveProductImage('prod_01', 'data:image/png;base64,aGVsbG8=')
+    ).rejects.toThrow();
+    await expect(
+      saveProductImage(
+        'prod_01',
+        `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`
+      )
+    ).rejects.toThrow();
+
+    let prod01 = (await getProductsWithDetails()).find((p) => p.id === 'prod_01')!;
+    expect(prod01.image_url).toBe(saved.image_url);
+    await expect(fs.access(filePath)).resolves.toBeUndefined();
+
+    const cleared = await deleteProductImage('prod_01');
+    expect(cleared.image_url).toBe('');
+    await expect(fs.access(filePath)).rejects.toThrow();
+
+    const reuploaded = await saveProductImage('prod_02', TINY_PNG_DATA_URL);
+    const reuploadedPath = path.join(getUploadsDir(), path.basename(reuploaded.image_url));
+    await expect(fs.access(reuploadedPath)).resolves.toBeUndefined();
+
+    await deleteProduct('prod_02');
+    await expect(fs.access(reuploadedPath)).rejects.toThrow();
+    prod01 = (await getProductsWithDetails()).find((p) => p.id === 'prod_02')!;
+    expect(prod01).toBeUndefined();
+  });
+
+  it('uploads valid PNG images for map blocks, rejects spoofed or unsupported MIME data, and cleans up files on delete', async () => {
+    const block = await createMapBlock({
+      name: 'Kệ Ảnh Test',
+      type: 'shelf',
+      tiers: 2,
+    });
+
+    const saved = await saveMapBlockImage(block.id, TINY_PNG_DATA_URL);
+    expect(saved.image_url.startsWith('/uploads/block_')).toBe(true);
+
+    const filePath = path.join(getUploadsDir(), path.basename(saved.image_url));
+    const diskBytes = await fs.readFile(filePath);
+    expect(diskBytes.equals(Buffer.from(TINY_PNG_BASE64, 'base64'))).toBe(true);
+
+    await expect(
+      saveMapBlockImage(block.id, 'data:image/png;base64,aGVsbG8=')
+    ).rejects.toThrow();
+    await expect(
+      saveMapBlockImage(
+        block.id,
+        `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`
+      )
+    ).rejects.toThrow();
+
+    const afterInvalid = (await getStoreMap()).blocks.find((b) => b.id === block.id)!;
+    expect(afterInvalid.image_url).toBe(saved.image_url);
+    await expect(fs.access(filePath)).resolves.toBeUndefined();
+
+    const cleared = await deleteMapBlockImage(block.id);
+    expect(cleared.image_url).toBe('');
+    await expect(fs.access(filePath)).rejects.toThrow();
+
+    const reuploaded = await saveMapBlockImage(block.id, TINY_PNG_DATA_URL);
+    const reuploadedPath = path.join(getUploadsDir(), path.basename(reuploaded.image_url));
+    await expect(fs.access(reuploadedPath)).resolves.toBeUndefined();
+
+    await deleteMapBlock(block.id);
+    await expect(fs.access(reuploadedPath)).rejects.toThrow();
+    expect((await getStoreMap()).blocks.some((b) => b.id === block.id)).toBe(false);
+  });
+
+  it('clamps store map config and preserves it across updateSettings', async () => {
+    const clamped = await updateStoreMapConfig({ cols: 99, rows: 2 });
+    expect(clamped).toEqual({ cols: 40, rows: 10 });
+
+    await updateSettings({ store_name: 'Updated' });
+    expect((await getSettings()).store_name).toBe('Updated');
+    expect((await getStoreMap()).config).toEqual({ cols: 40, rows: 10 });
+  });
+
+  it('auto-generates block code and coordinates and clamps tiers to 0..8', async () => {
+    const highTier = await createMapBlock({
+      name: 'Kệ Bánh Kẹo',
+      type: 'shelf',
+      tiers: 20,
+    });
+    expect(highTier.code).toBeTruthy();
+    expect(Number.isInteger(highTier.x) && highTier.x >= 0).toBe(true);
+    expect(Number.isInteger(highTier.y) && highTier.y >= 0).toBe(true);
+    expect(highTier.tiers).toBe(8);
+
+    const lowTier = await createMapBlock({
+      name: 'Tường Phụ',
+      type: 'wall',
+      tiers: -5,
+    });
+    expect(lowTier.code).toBeTruthy();
+    expect(lowTier.tiers).toBe(0);
+  });
+
+  it('handles idempotent placement upserts and validates block tier bounds', async () => {
+    const shelf = await createMapBlock({
+      name: 'Kệ Test',
+      type: 'shelf',
+      tiers: 2,
+    });
+    const wall = await createMapBlock({
+      name: 'Tường Test',
+      type: 'wall',
+      tiers: 0,
+    });
+
+    const first = await createProductPlacement({
+      product_id: 'prod_01',
+      block_id: shelf.id,
+      tier: 1,
+      slot_note: 'Đầu kệ',
+    });
+    const second = await createProductPlacement({
+      product_id: 'prod_01',
+      block_id: shelf.id,
+      tier: 1,
+      slot_note: 'Giữa kệ',
+    });
+    expect(second.id).toBe(first.id);
+    expect(second.slot_note).toBe('Giữa kệ');
+
+    const mapAfterUpsert = await getStoreMap();
+    expect(
+      mapAfterUpsert.placements.filter((p) => p.block_id === shelf.id && p.product_id === 'prod_01')
+    ).toHaveLength(1);
+
+    await expect(
+      createProductPlacement({
+        product_id: 'prod_01',
+        block_id: shelf.id,
+        tier: 3,
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      createProductPlacement({
+        product_id: 'prod_01',
+        block_id: wall.id,
+        tier: 1,
+      })
+    ).rejects.toThrow();
+  });
+
+  it('clamps overflow placements safely when shrinking tiers and deletes all when shrinking to 0', async () => {
+    const block = await createMapBlock({
+      name: 'Kệ Thu Gọn',
+      type: 'shelf',
+      tiers: 3,
+    });
+
+    await createProductPlacement({ product_id: 'prod_01', block_id: block.id, tier: 2 });
+    await createProductPlacement({ product_id: 'prod_01', block_id: block.id, tier: 3 });
+    await createProductPlacement({ product_id: 'prod_02', block_id: block.id, tier: 3 });
+
+    const shrunkTo2 = await updateMapBlock(block.id, { tiers: 2 });
+    expect(shrunkTo2.tiers).toBe(2);
+
+    let placements = (await getStoreMap()).placements.filter((p) => p.block_id === block.id);
+    expect(placements.filter((p) => p.product_id === 'prod_01')).toHaveLength(1);
+    expect(placements.find((p) => p.product_id === 'prod_01')?.tier).toBe(2);
+    expect(placements.find((p) => p.product_id === 'prod_02')?.tier).toBe(2);
+
+    const shrunkTo0 = await updateMapBlock(block.id, { tiers: 0 });
+    expect(shrunkTo0.tiers).toBe(0);
+    placements = (await getStoreMap()).placements.filter((p) => p.block_id === block.id);
+    expect(placements).toHaveLength(0);
+  });
+
+  it('cascades deletes from map blocks and products to product placements', async () => {
+    const block = await createMapBlock({
+      name: 'Kệ Cascade',
+      type: 'shelf',
+      tiers: 2,
+    });
+    await createProductPlacement({ product_id: 'prod_01', block_id: block.id, tier: 1 });
+    await createProductPlacement({ product_id: 'prod_02', block_id: block.id, tier: 1 });
+
+    await deleteProduct('prod_01');
+    let placements = (await getStoreMap()).placements.filter((p) => p.block_id === block.id);
+    expect(placements.map((p) => p.product_id)).toEqual(['prod_02']);
+
+    await deleteMapBlock(block.id);
+    placements = (await getStoreMap()).placements.filter((p) => p.block_id === block.id);
+    expect(placements).toHaveLength(0);
+  });
+
+  it('preserves existing map on seedSampleStoreMap(false) and resets on seedSampleStoreMap(true)', async () => {
+    const db = getDb();
+    db.exec('DELETE FROM product_placements; DELETE FROM map_blocks;');
+
+    const custom = await createMapBlock({
+      name: 'Kệ Riêng',
+      type: 'shelf',
+      tiers: 2,
+    });
+
+    const preserved = await seedSampleStoreMap(false);
+    expect(preserved.blocks.map((b) => b.id)).toEqual([custom.id]);
+
+    const reset = await seedSampleStoreMap(true);
+    expect(reset.blocks.length).toBeGreaterThan(1);
+    expect(reset.blocks.some((b) => b.id === custom.id)).toBe(false);
   });
 });
