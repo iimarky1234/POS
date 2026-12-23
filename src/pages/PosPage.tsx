@@ -16,9 +16,9 @@ import {
   ShoppingCart,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react';
 import { getBarcodeAutoSubmitDelayMs, isValidRetailBarcode } from '../../shared/barcode.ts';
+import { normalizeCategoryList } from '../../shared/bulkProducts.ts';
 import {
   formatQty,
   formatVND,
@@ -39,6 +39,7 @@ import type {
   UpsertProductInput,
 } from '../../shared/types.ts';
 import { resolveAssetUrl } from '../api.ts';
+import { CategoryFilterBar } from '../components/CategoryFilterBar.tsx';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
 import { ImageLightboxModal } from '../components/ImageLightboxModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
@@ -281,13 +282,34 @@ export function PosPage({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeCart.items.length, showCheckout, tempModalState.open]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
+  const categoryOptionsWithCounts = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const p of products) {
-      if (p.category) set.add(p.category);
+      if (p.category) {
+        counts.set(p.category, (counts.get(p.category) || 0) + 1);
+      }
     }
-    return Array.from(set);
-  }, [products]);
+    const allCats = normalizeCategoryList([
+      ...propCategories,
+      ...products.map((p) => p.category),
+    ]);
+    return allCats.map((name) => ({ name, count: counts.get(name) || 0 }));
+  }, [propCategories, products]);
+
+  const quickCount = useMemo(
+    () => products.filter((p) => p.is_quick_access).length,
+    [products]
+  );
+
+  useEffect(() => {
+    if (
+      categoryFilter !== 'ALL' &&
+      categoryFilter !== 'QUICK' &&
+      !categoryOptionsWithCounts.some((c) => c.name === categoryFilter)
+    ) {
+      setCategoryFilter('ALL');
+    }
+  }, [categoryFilter, categoryOptionsWithCounts]);
 
   const productIndex = useMemo(() => buildProductSearchIndex(products), [products]);
 
@@ -1241,43 +1263,15 @@ export function PosPage({
         {/* Barcode / Search Input */}
         {(!isDesktopGrid || !desktopSearchSlot) && renderSearchBar(false)}
 
-        {/* Category Filter Pills */}
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-1">
-          <button
-            onClick={() => setCategoryFilter('ALL')}
-            className={`shrink-0 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
-              categoryFilter === 'ALL'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-            }`}
-          >
-            Tất cả ({products.length})
-          </button>
-          <button
-            onClick={() => setCategoryFilter('QUICK')}
-            className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
-              categoryFilter === 'QUICK'
-                ? 'bg-amber-500 text-white shadow-xs'
-                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-            }`}
-          >
-            <Zap className="h-4 w-4" />
-            Bán nhanh (Không mã)
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setCategoryFilter(cat)}
-              className={`shrink-0 rounded-xl px-3.5 py-1.5 text-sm font-bold transition ${
-                categoryFilter === cat
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:border-slate-300'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
+        {/* Category Picker */}
+        <CategoryFilterBar
+          value={categoryFilter}
+          onChange={setCategoryFilter}
+          options={categoryOptionsWithCounts}
+          totalCount={products.length}
+          quickCount={quickCount}
+          align="left"
+        />
 
         {/* Product Grid */}
         <div ref={gridContainerRef} className="pos-scroll flex-1 overflow-y-auto pr-1">
@@ -1572,6 +1566,11 @@ export function PosPage({
       {tempModalState.open && (
         <TempProductModal
           categories={propCategories}
+          defaultCategory={
+            settings.default_category && propCategories.includes(settings.default_category)
+              ? settings.default_category
+              : undefined
+          }
           promotingItem={tempModalState.promotingItem}
           onClose={() => setTempModalState({ open: false, promotingItem: null })}
           onSubmitTemp={({ name, unitName, quantity, unitPrice, unitCost }) => {
@@ -1734,12 +1733,14 @@ const TEMP_UNIT_CHIPS = ['Cái', 'Gói', 'Chai', 'Hộp', 'Kg', 'Mét', 'Cuộn'
 
 function TempProductModal({
   categories,
+  defaultCategory,
   promotingItem,
   onClose,
   onSubmitTemp,
   onSubmitInventory,
 }: {
   categories: string[];
+  defaultCategory?: string;
   promotingItem: CartItem | null;
   onClose: () => void;
   onSubmitTemp: (data: {
@@ -1767,7 +1768,7 @@ function TempProductModal({
   const [unitName, setUnitName] = useState(promotingItem?.unit_name || 'Cái');
   const [unitCost, setUnitCost] = useState(promotingItem?.unit_cost || 0);
   const [saveToInventory, setSaveToInventory] = useState(Boolean(promotingItem));
-  const [category, setCategory] = useState(categoryOptions[0] || 'Khác');
+  const [category, setCategory] = useState(defaultCategory || categoryOptions[0] || 'Khác');
   const [initialStockDraft, setInitialStockDraft] = useState('0');
   const [barcode, setBarcode] = useState('');
   const [error, setError] = useState('');

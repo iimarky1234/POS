@@ -20,6 +20,7 @@ import {
   Percent,
   Plus,
   Search,
+  Star,
   Tag,
   Trash2,
   Upload,
@@ -53,6 +54,7 @@ import type {
 import { api, resolveAssetUrl } from '../api.ts';
 import { BulkAddProductsView } from '../components/BulkAddProductsView.tsx';
 import { CameraCaptureModal, canUseLiveCamera } from '../components/CameraCaptureModal.tsx';
+import { CategoryFilterBar } from '../components/CategoryFilterBar.tsx';
 import { ImageLightboxModal } from '../components/ImageLightboxModal.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
@@ -71,11 +73,13 @@ interface InventoryPageProps {
   products: ProductWithDetails[];
   categories: string[];
   customCategories: string[];
+  defaultCategory: string;
   productLocations?: Record<string, ProductLocationInfo[]>;
   onFindOnMap?: (productId: string) => void;
   onProductUpdated?: (updated: ProductWithDetails) => void;
   onAddCategory: (name: string) => Promise<string>;
   onDeleteCategory: (name: string) => Promise<void>;
+  onSetDefaultCategory: (name: string) => Promise<void>;
   initialFilter?: 'all' | 'expiring' | 'low';
   onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
   onUpdateProduct: (id: string, input: UpsertProductInput) => Promise<void>;
@@ -92,11 +96,13 @@ export function InventoryPage({
   products,
   categories,
   customCategories,
+  defaultCategory,
   productLocations,
   onFindOnMap,
   onProductUpdated,
   onAddCategory,
   onDeleteCategory,
+  onSetDefaultCategory,
   initialFilter = 'all',
   onCreateProduct,
   onUpdateProduct,
@@ -314,11 +320,17 @@ export function InventoryPage({
     [products, selectedIds]
   );
 
+  const effectiveDefaultCategory =
+    defaultCategory && categories.includes(defaultCategory)
+      ? defaultCategory
+      : categories[0] || DEFAULT_PRODUCT_CATEGORIES[0];
+
   if (showBulkAdd) {
     return (
       <BulkAddProductsView
         existingProducts={products}
         categories={categories}
+        defaultCategory={effectiveDefaultCategory}
         onAddCategory={onAddCategory}
         onSaved={async (count) => {
           await onImported();
@@ -593,43 +605,26 @@ export function InventoryPage({
         </div>
       ) : (
         <>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm sản phẩm theo tên (không dấu), mã SKU hoặc mã vạch..."
-              className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm font-semibold shadow-2xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-            />
-          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1 min-w-0">
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm sản phẩm theo tên (không dấu), mã SKU hoặc mã vạch..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-11 pr-4 text-sm font-semibold shadow-2xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+              />
+            </div>
 
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('ALL')}
-              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                selectedCategory === 'ALL'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              Tất cả ({tabEntries.length})
-            </button>
-            {categoryOptionsWithCounts.map((cat) => (
-              <button
-                key={cat.name}
-                type="button"
-                onClick={() => setSelectedCategory(cat.name)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                  selectedCategory === cat.name
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {cat.name} ({cat.count})
-              </button>
-            ))}
+            <CategoryFilterBar
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              options={categoryOptionsWithCounts}
+              totalCount={tabEntries.length}
+              align="right"
+              className="sm:w-64 sm:shrink-0"
+            />
           </div>
 
           {selectedIds.size > 0 && (
@@ -1394,7 +1389,10 @@ export function InventoryPage({
           initialTemplate={editingProduct === 'new' ? cloneSource : null}
           existingProducts={products}
           categories={categories}
+          defaultCategory={effectiveDefaultCategory}
+          savedDefaultCategory={defaultCategory}
           onAddCategory={onAddCategory}
+          onSetDefaultCategory={onSetDefaultCategory}
           onProductUpdated={onProductUpdated}
           onToast={onToast}
           onSave={async (input) => {
@@ -1420,9 +1418,11 @@ export function InventoryPage({
         <ManageCategoriesModal
           categories={categories}
           customCategories={customCategories}
+          defaultCategory={effectiveDefaultCategory}
           products={products}
           onAddCategory={onAddCategory}
           onDeleteCategory={onDeleteCategory}
+          onSetDefaultCategory={onSetDefaultCategory}
           onClose={() => setShowCategoriesModal(false)}
         />
       )}
@@ -1924,21 +1924,26 @@ function BulkPriceModal({
 function ManageCategoriesModal({
   categories,
   customCategories,
+  defaultCategory,
   products,
   onAddCategory,
   onDeleteCategory,
+  onSetDefaultCategory,
   onClose,
 }: {
   categories: string[];
   customCategories: string[];
+  defaultCategory: string;
   products: ProductWithDetails[];
   onAddCategory: (name: string) => Promise<string>;
   onDeleteCategory: (name: string) => Promise<void>;
+  onSetDefaultCategory: (name: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [deletingName, setDeletingName] = useState<string | null>(null);
+  const [settingDefaultName, setSettingDefaultName] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const productCounts = useMemo(() => {
@@ -1972,6 +1977,18 @@ function ManageCategoriesModal({
       setError(err instanceof Error ? err.message : 'Không thể xóa danh mục.');
     } finally {
       setDeletingName(null);
+    }
+  };
+
+  const handleSetDefault = async (cat: string) => {
+    setError('');
+    setSettingDefaultName(cat);
+    try {
+      await onSetDefaultCategory(cat);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể đặt danh mục mặc định.');
+    } finally {
+      setSettingDefaultName(null);
     }
   };
 
@@ -2031,16 +2048,22 @@ function ManageCategoriesModal({
         <div className="pos-scroll flex-1 overflow-y-auto divide-y divide-slate-100 px-4 py-2">
           {categories.map((cat) => {
             const count = productCounts.get(cat) || 0;
-            const isDefault = DEFAULT_PRODUCT_CATEGORIES.includes(cat);
+            const isSystem = DEFAULT_PRODUCT_CATEGORIES.includes(cat);
             const isCustom = customCategories.includes(cat);
+            const isDefaultForNew = cat === defaultCategory;
             return (
               <div key={cat} className="flex items-center justify-between gap-3 py-2.5 px-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-bold text-slate-900">{cat}</span>
-                    {isDefault && (
+                    {isDefaultForNew && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-extrabold text-amber-800">
+                        <Star className="h-3 w-3 fill-amber-500 text-amber-500" /> Mặc định
+                      </span>
+                    )}
+                    {isSystem && (
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[0.6875rem] font-bold text-slate-600">
-                        Mặc định
+                        Hệ thống
                       </span>
                     )}
                     <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[0.6875rem] font-bold text-blue-700 tabular-nums">
@@ -2054,25 +2077,43 @@ function ManageCategoriesModal({
                   )}
                 </div>
 
-                {isCustom && (
-                  <button
-                    type="button"
-                    disabled={deletingName === cat}
-                    onClick={() => void handleDelete(cat)}
-                    title={
-                      count > 0
-                        ? `Xóa "${cat}" khỏi danh sách tùy chỉnh (sản phẩm hiện có vẫn giữ nguyên tên danh mục)`
-                        : `Xóa "${cat}" khỏi danh sách tùy chỉnh`
-                    }
-                    className="shrink-0 rounded-lg bg-slate-100 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
-                  >
-                    {deletingName === cat ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
-                    )}
-                  </button>
-                )}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!isDefaultForNew && (
+                    <button
+                      type="button"
+                      disabled={settingDefaultName === cat}
+                      onClick={() => void handleSetDefault(cat)}
+                      title={`Đặt "${cat}" làm danh mục mặc định khi thêm sản phẩm mới`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[0.6875rem] font-bold text-slate-600 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50"
+                    >
+                      {settingDefaultName === cat ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Star className="h-3 w-3" />
+                      )}
+                      Đặt mặc định
+                    </button>
+                  )}
+                  {isCustom && (
+                    <button
+                      type="button"
+                      disabled={deletingName === cat}
+                      onClick={() => void handleDelete(cat)}
+                      title={
+                        count > 0
+                          ? `Xóa "${cat}" khỏi danh sách tùy chỉnh (sản phẩm hiện có vẫn giữ nguyên tên danh mục)`
+                          : `Xóa "${cat}" khỏi danh sách tùy chỉnh`
+                      }
+                      className="shrink-0 rounded-lg bg-slate-100 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      {deletingName === cat ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -2097,7 +2138,10 @@ function ProductFormModal({
   initialTemplate = null,
   existingProducts,
   categories,
+  defaultCategory,
+  savedDefaultCategory,
   onAddCategory,
+  onSetDefaultCategory,
   onProductUpdated,
   onToast,
   onSave,
@@ -2107,7 +2151,10 @@ function ProductFormModal({
   initialTemplate?: ProductWithDetails | null;
   existingProducts: ProductWithDetails[];
   categories: string[];
+  defaultCategory: string;
+  savedDefaultCategory: string;
   onAddCategory: (name: string) => Promise<string>;
+  onSetDefaultCategory: (name: string) => Promise<void>;
   onProductUpdated?: (updated: ProductWithDetails) => void;
   onToast?: (msg: string) => void;
   onSave: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
@@ -2120,11 +2167,12 @@ function ProductFormModal({
   const [sku, setSku] = useState(product?.sku || '');
   const [barcode, setBarcode] = useState(product?.barcode || '');
   const [category, setCategory] = useState(
-    template?.category || categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
+    template?.category || defaultCategory || categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
   );
   const [addingCategory, setAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
+  const [settingDefaultCategory, setSettingDefaultCategory] = useState(false);
   const [categoryError, setCategoryError] = useState('');
   const [baseUnit, setBaseUnit] = useState(template?.base_unit || 'Cái');
   const [costPrice, setCostPrice] = useState<number>(template?.cost_price ?? 0);
@@ -2232,6 +2280,22 @@ function ProductFormModal({
       setCategoryError(err instanceof Error ? err.message : 'Không thể thêm danh mục.');
     } finally {
       setSavingCategory(false);
+    }
+  };
+
+  const handleSetDefaultForNew = async () => {
+    const trimmed = category.trim();
+    if (!trimmed) return;
+    setCategoryError('');
+    setSettingDefaultCategory(true);
+    try {
+      await onSetDefaultCategory(trimmed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể đặt danh mục mặc định.';
+      setCategoryError(msg);
+      onToast?.(msg);
+    } finally {
+      setSettingDefaultCategory(false);
     }
   };
 
@@ -2613,7 +2677,28 @@ function ProductFormModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">Danh mục</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-600">Danh mục</label>
+                {category === defaultCategory && Boolean(savedDefaultCategory) ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[0.6875rem] font-extrabold text-amber-800">
+                    <Star className="h-3 w-3 fill-amber-500 text-amber-500" /> Mặc định
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={settingDefaultCategory || !category.trim()}
+                    onClick={() => void handleSetDefaultForNew()}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] font-bold text-slate-500 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-50"
+                  >
+                    {settingDefaultCategory ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Star className="h-3 w-3" />
+                    )}
+                    Đặt làm mặc định
+                  </button>
+                )}
+              </div>
               <div className="flex gap-1.5">
                 <select
                   value={category}

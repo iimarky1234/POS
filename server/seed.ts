@@ -1121,6 +1121,7 @@ export function buildSeedData() {
     ai_model: '',
     ai_base_url: '',
     custom_categories: [],
+    default_category: '',
   };
 
   return {

@@ -1026,6 +1026,28 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     });
     expect(created.category).toBe('Văn phòng phẩm');
   });
+
+  it('trims, persists, preserves, and clears default_category setting', async () => {
+    const saved = await updateSettings({
+      default_category: '  Văn phòng phẩm  ',
+    });
+    expect(saved.default_category).toBe('Văn phòng phẩm');
+
+    const reloaded = await getSettings();
+    expect(reloaded.default_category).toBe('Văn phòng phẩm');
+
+    const unrelated = await updateSettings({
+      store_name: 'Tạp Hóa Kiểm Thử',
+    });
+    expect(unrelated.default_category).toBe('Văn phòng phẩm');
+    expect((await getSettings()).default_category).toBe('Văn phòng phẩm');
+
+    const cleared = await updateSettings({
+      default_category: '',
+    });
+    expect(cleared.default_category).toBe('');
+    expect((await getSettings()).default_category).toBe('');
+  });
 });
 
 describe('SQLite Store: ensureInitialized & Legacy CSV Migration', () => {

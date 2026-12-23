@@ -57,6 +57,7 @@ interface BulkDraftRow {
 interface BulkAddProductsViewProps {
   existingProducts: ProductWithDetails[];
   categories: string[];
+  defaultCategory?: string;
   onAddCategory: (name: string) => Promise<string>;
   onSaved: (createdCount: number) => Promise<void>;
   onBack: () => void;
@@ -85,9 +86,9 @@ function createEmptyRow(defaults: BulkDraftDefaults, overrides: Partial<BulkDraf
   };
 }
 
-function defaultSettings(): BulkDraftDefaults {
+function defaultSettings(defaultCategory?: string): BulkDraftDefaults {
   return {
-    category: DEFAULT_PRODUCT_CATEGORIES[0],
+    category: defaultCategory || DEFAULT_PRODUCT_CATEGORIES[0],
     base_unit: 'Cái',
     min_stock: 5,
     margin_percent: 20,
@@ -107,8 +108,8 @@ function isRowBlank(row: BulkDraftRow): boolean {
   );
 }
 
-function loadInitialDraft(): { defaults: BulkDraftDefaults; rows: BulkDraftRow[] } {
-  const fallbackDefaults = defaultSettings();
+function loadInitialDraft(defaultCategory?: string): { defaults: BulkDraftDefaults; rows: BulkDraftRow[] } {
+  const fallbackDefaults = defaultSettings(defaultCategory);
   try {
     const raw = localStorage.getItem(BULK_DRAFT_STORAGE_KEY);
     if (raw) {
@@ -141,11 +142,12 @@ function loadInitialDraft(): { defaults: BulkDraftDefaults; rows: BulkDraftRow[]
 export function BulkAddProductsView({
   existingProducts,
   categories,
+  defaultCategory,
   onAddCategory,
   onSaved,
   onBack,
 }: BulkAddProductsViewProps) {
-  const initial = useMemo(() => loadInitialDraft(), []);
+  const initial = useMemo(() => loadInitialDraft(defaultCategory), []);
   const [defaults, setDefaults] = useState<BulkDraftDefaults>(initial.defaults);
   const [rows, setRows] = useState<BulkDraftRow[]>(initial.rows);
   const [addingCategory, setAddingCategory] = useState(false);

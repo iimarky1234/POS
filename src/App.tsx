@@ -86,6 +86,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   ai_model: '',
   ai_base_url: '',
   custom_categories: [],
+  default_category: '',
 };
 
 const CONNECTION_STATUS_UI: Record<
@@ -422,11 +423,29 @@ export function App() {
   const handleDeleteCategory = useCallback(
     async (name: string): Promise<void> => {
       const next = settings.custom_categories.filter((c) => c !== name);
-      const updated = await api.updateSettings({ custom_categories: next });
+      const updated = await api.updateSettings(
+        settings.default_category === name
+          ? { custom_categories: next, default_category: '' }
+          : { custom_categories: next }
+      );
       setSettings(updated);
       showToast(`Đã xóa danh mục "${name}" khỏi danh sách tùy chỉnh.`);
     },
-    [settings.custom_categories, showToast]
+    [settings.custom_categories, settings.default_category, showToast]
+  );
+
+  const handleSetDefaultCategory = useCallback(
+    async (name: string): Promise<void> => {
+      const trimmed = name.trim();
+      const updated = await api.updateSettings({ default_category: trimmed });
+      setSettings(updated);
+      showToast(
+        trimmed
+          ? `Đã đặt "${trimmed}" làm danh mục mặc định khi thêm sản phẩm.`
+          : 'Đã đặt lại danh mục mặc định.'
+      );
+    },
+    [showToast]
   );
 
   const toggleSidebar = useCallback(() => {
@@ -770,11 +789,13 @@ export function App() {
                     products={products}
                     categories={categories}
                     customCategories={settings.custom_categories}
+                    defaultCategory={settings.default_category}
                     productLocations={productLocations}
                     onFindOnMap={handleFindOnMap}
                     onProductUpdated={handleProductUpdated}
                     onAddCategory={handleAddCategory}
                     onDeleteCategory={handleDeleteCategory}
+                    onSetDefaultCategory={handleSetDefaultCategory}
                     initialFilter={inventoryFilter}
                     onCreateProduct={async (input) => {
                       const created = await api.createProduct(input);

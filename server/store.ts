@@ -418,6 +418,7 @@ function parseSettings(rows: Array<{ key: string; value: string }>): StoreSettin
     ai_model: map.ai_model || '',
     ai_base_url: map.ai_base_url || '',
     custom_categories,
+    default_category: String(map.default_category || '').trim(),
   };
 }
 
@@ -1129,6 +1130,10 @@ export async function updateSettings(partial: Partial<StoreSettings>): Promise<S
         partial.custom_categories !== undefined
           ? normalizeCategoryList(partial.custom_categories)
           : current.custom_categories,
+      default_category:
+        partial.default_category !== undefined
+          ? String(partial.default_category || '').trim()
+          : current.default_category,
     };
 
     saveSettingsRows(db, next);

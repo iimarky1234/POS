@@ -158,6 +158,7 @@ export interface StoreSettings {
   ai_model: string;
   ai_base_url: string;
   custom_categories: string[];
+  default_category: string;
 }
 
 export type SyncResource = 'products' | 'customers' | 'orders' | 'settings' | 'map' | 'all';
