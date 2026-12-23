@@ -368,14 +368,14 @@ export function ServerConnectScreen({
 
   if (mode === 'modal') {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4 pt-[calc(1rem+env(safe-area-inset-top))]">
         {card}
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f3f5f9] p-4">
+    <div className="flex min-h-screen items-center justify-center bg-[#f3f5f9] p-4 pt-[calc(1rem+env(safe-area-inset-top))]">
       {card}
     </div>
   );

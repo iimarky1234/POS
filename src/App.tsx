@@ -165,6 +165,7 @@ export function App() {
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [storeMap, setStoreMap] = useState<StoreMapData>(DEFAULT_STORE_MAP);
   const [mapHighlightProductId, setMapHighlightProductId] = useState<string | null>(null);
+  const [posHeaderSlot, setPosHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(initialHasAuth);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [syncTick, setSyncTick] = useState(0);
@@ -625,9 +626,13 @@ export function App() {
           }`}
         >
           {/* Slim Top Context Bar */}
-          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
             <div className="mx-auto flex h-12 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:px-4 lg:h-14">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div
+                className={`flex items-center gap-2 sm:gap-3 min-w-0 ${
+                  activeTab === 'pos' ? 'lg:hidden' : ''
+                }`}
+              >
                 <div className="flex lg:hidden h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white border border-slate-200 shadow-sm">
                   <img src="./icon.png" alt="Tạp Hóa POS" className="h-full w-full object-contain" />
                 </div>
@@ -640,6 +645,13 @@ export function App() {
                   </div>
                 </div>
               </div>
+
+              {activeTab === 'pos' && (
+                <div
+                  ref={setPosHeaderSlot}
+                  className="hidden lg:flex flex-1 min-w-0 max-w-2xl items-center"
+                />
+              )}
 
               <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
                 <button
@@ -724,6 +736,7 @@ export function App() {
                     uiScale={uiScale}
                     categories={categories}
                     productLocations={productLocations}
+                    desktopSearchSlot={posHeaderSlot}
                     onFindOnMap={handleFindOnMap}
                     onCreateProduct={async (input) => {
                       const created = await api.createProduct(input);

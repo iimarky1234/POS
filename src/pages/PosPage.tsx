@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Barcode,
@@ -58,9 +59,16 @@ export interface CartItem {
   quantity: number;
   unit_price: number;
   original_unit_price?: number;
+  custom_line_total?: number;
   unit_cost?: number;
   allow_decimal: boolean;
   is_temporary?: boolean;
+}
+
+function getCartItemLineTotal(item: CartItem): number {
+  return item.custom_line_total !== undefined
+    ? roundVND(item.custom_line_total)
+    : roundVND(item.quantity * item.unit_price);
 }
 
 export interface HeldCart {
@@ -78,6 +86,7 @@ interface PosPageProps {
   uiScale: UiScale;
   categories: string[];
   productLocations?: Record<string, ProductLocationInfo[]>;
+  desktopSearchSlot?: HTMLDivElement | null;
   onFindOnMap?: (productId: string) => void;
   onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails>;
   onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
@@ -110,10 +119,25 @@ function loadSavedCartState(): { carts: HeldCart[]; activeCartId: string } {
         id: typeof c.id === 'string' && c.id ? c.id : `tab_${idx + 1}`,
         label: typeof c.label === 'string' && c.label ? c.label : `Đơn ${idx + 1}`,
         items: Array.isArray(c.items)
-          ? c.items.filter(
-              (item): item is CartItem =>
-                Boolean(item && typeof item === 'object' && typeof (item as CartItem).product_id === 'string')
-            )
+          ? c.items
+              .filter(
+                (item): item is CartItem =>
+                  Boolean(item && typeof item === 'object' && typeof (item as CartItem).product_id === 'string')
+              )
+              .map((item) => {
+                if (
+                  typeof item.custom_line_total === 'number' &&
+                  Number.isFinite(item.custom_line_total) &&
+                  item.custom_line_total >= 0
+                ) {
+                  return { ...item, custom_line_total: roundVND(item.custom_line_total) };
+                }
+                if (item.custom_line_total !== undefined) {
+                  const { custom_line_total: _, ...rest } = item;
+                  return rest;
+                }
+                return item;
+              })
           : [],
         discountType: c.discountType === 'percent' ? 'percent' : 'amount',
         discountValue:
@@ -141,6 +165,7 @@ export function PosPage({
   uiScale,
   categories: propCategories,
   productLocations,
+  desktopSearchSlot,
   onFindOnMap,
   onCreateProduct,
   onCreateCustomer,
@@ -164,6 +189,8 @@ export function PosPage({
   } | null>(null);
   const [editingPriceKey, setEditingPriceKey] = useState<string | null>(null);
   const [editingPriceDraft, setEditingPriceDraft] = useState<number>(0);
+  const [editingTotalKey, setEditingTotalKey] = useState<string | null>(null);
+  const [editingTotalDraft, setEditingTotalDraft] = useState<number>(0);
   const [tempModalState, setTempModalState] = useState<{
     open: boolean;
     promotingItem: CartItem | null;
@@ -174,6 +201,11 @@ export function PosPage({
   const autoScanTimerRef = useRef<number | null>(null);
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const cartListRef = useRef<HTMLDivElement>(null);
+  const cartItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const highlightSeqRef = useRef(0);
+  const [lastAddedItem, setLastAddedItem] = useState<{ key: string; seq: number } | null>(null);
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -190,6 +222,40 @@ export function PosPage({
     () => carts.find((c) => c.id === activeCartId) || carts[0],
     [carts, activeCartId]
   );
+
+  const activeCartItemsRef = useRef(activeCart.items);
+  activeCartItemsRef.current = activeCart.items;
+
+  const markItemAdded = (key: string) => {
+    highlightSeqRef.current += 1;
+    setLastAddedItem({ key, seq: highlightSeqRef.current });
+    setHighlightedKey(key);
+  };
+
+  useEffect(() => {
+    if (!lastAddedItem) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = cartItemRefs.current[lastAddedItem.key];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      const items = activeCartItemsRef.current;
+      const lastItem = items[items.length - 1];
+      if (lastItem && lastItem.key === lastAddedItem.key && cartListRef.current) {
+        cartListRef.current.scrollTo({
+          top: cartListRef.current.scrollHeight,
+          behavior: 'smooth',
+        });
+      }
+    });
+    const timeoutId = window.setTimeout(() => {
+      setHighlightedKey((prev) => (prev === lastAddedItem.key ? null : prev));
+    }, 1200);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [lastAddedItem]);
 
   const updateActiveCart = (updater: (cart: HeldCart) => HeldCart) => {
     setCarts((prev) => prev.map((c) => (c.id === activeCart.id ? updater(c) : c)));
@@ -290,29 +356,41 @@ export function PosPage({
       }
     }
     const finalPrice = roundVND(customPrice ?? defaultPrice);
+    const existing = activeCart.items.find(
+      (i) =>
+        i.product_id === product.id &&
+        i.unit_name === unitName &&
+        i.unit_price === finalPrice &&
+        i.custom_line_total === undefined
+    );
+    const targetKey =
+      existing?.key ??
+      `${product.id}__${unitName}__${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     updateActiveCart((cart) => {
-      const existing = cart.items.find(
+      const existingInCart = cart.items.find(
         (i) =>
           i.product_id === product.id &&
           i.unit_name === unitName &&
-          i.unit_price === finalPrice
+          i.unit_price === finalPrice &&
+          i.custom_line_total === undefined
       );
-      if (existing) {
+      if (existingInCart) {
         return {
           ...cart,
           items: cart.items.map((i) =>
-            i.key === existing.key ? { ...i, quantity: roundQty(i.quantity + qtyToAdd) } : i
+            i.key === existingInCart.key
+              ? { ...i, quantity: roundQty(i.quantity + qtyToAdd) }
+              : i
           ),
         };
       }
-      const key = `${product.id}__${unitName}__${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       return {
         ...cart,
         items: [
           ...cart.items,
           {
-            key,
+            key: targetKey,
             product_id: product.id,
             product_name: product.name,
             unit_name: unitName,
@@ -325,6 +403,7 @@ export function PosPage({
         ],
       };
     });
+    markItemAdded(targetKey);
   };
 
   const tryAddExactBarcode = (raw: string): boolean => {
@@ -444,6 +523,9 @@ export function PosPage({
     if (editingPriceKey === itemKey) {
       setEditingPriceKey(null);
     }
+    if (editingTotalKey === itemKey) {
+      setEditingTotalKey(null);
+    }
 
     updateActiveCart((cart) => ({
       ...cart,
@@ -455,6 +537,7 @@ export function PosPage({
               conversion_rate: rate,
               unit_price: price,
               original_unit_price: price,
+              custom_line_total: undefined,
             }
           : i
       ),
@@ -463,11 +546,34 @@ export function PosPage({
 
   const updateItemPrice = (itemKey: string, nextPrice: number) => {
     const safePrice = roundVND(Math.max(0, nextPrice));
+    if (editingTotalKey === itemKey) {
+      setEditingTotalKey(null);
+    }
     updateActiveCart((cart) => ({
       ...cart,
       items: cart.items.map((i) =>
-        i.key === itemKey ? { ...i, unit_price: safePrice } : i
+        i.key === itemKey
+          ? { ...i, unit_price: safePrice, custom_line_total: undefined }
+          : i
       ),
+    }));
+  };
+
+  const updateItemLineTotal = (itemKey: string, nextTotal: number | undefined) => {
+    updateActiveCart((cart) => ({
+      ...cart,
+      items: cart.items.map((i) => {
+        if (i.key !== itemKey) return i;
+        if (nextTotal === undefined) {
+          return { ...i, custom_line_total: undefined };
+        }
+        const safeTotal = roundVND(Math.max(0, nextTotal));
+        const computed = roundVND(i.quantity * i.unit_price);
+        return {
+          ...i,
+          custom_line_total: safeTotal === computed ? undefined : safeTotal,
+        };
+      }),
     }));
   };
 
@@ -476,16 +582,29 @@ export function PosPage({
       if (editingPriceKey === itemKey) {
         setEditingPriceKey(null);
       }
+      if (editingTotalKey === itemKey) {
+        setEditingTotalKey(null);
+      }
       updateActiveCart((cart) => ({
         ...cart,
         items: cart.items.filter((i) => i.key !== itemKey),
       }));
       return;
     }
+    const roundedNext = roundQty(nextQty);
+    const currentItem = activeCart.items.find((i) => i.key === itemKey);
+    if (currentItem && currentItem.quantity === roundedNext) {
+      return;
+    }
+    if (editingTotalKey === itemKey) {
+      setEditingTotalKey(null);
+    }
     updateActiveCart((cart) => ({
       ...cart,
       items: cart.items.map((i) =>
-        i.key === itemKey ? { ...i, quantity: roundQty(nextQty) } : i
+        i.key === itemKey
+          ? { ...i, quantity: roundedNext, custom_line_total: undefined }
+          : i
       ),
     }));
   };
@@ -518,7 +637,7 @@ export function PosPage({
   const subtotal = useMemo(
     () =>
       activeCart.items.reduce(
-        (sum, item) => sum + roundVND(item.quantity * item.unit_price),
+        (sum, item) => sum + getCartItemLineTotal(item),
         0
       ),
     [activeCart.items]
@@ -551,12 +670,55 @@ export function PosPage({
 
   const productGridClass =
     uiScale === 'large'
-      ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2'
+      ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1 lg:gap-2.5'
       : uiScale === 'small'
-        ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4'
-        : 'grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3';
+        ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-1 lg:gap-2'
+        : 'grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 lg:grid-cols-1 lg:gap-2.5';
 
-  const renderCartContent = (showHeader: boolean) => (
+  const renderSearchBar = (inHeader: boolean) => (
+    <div className={inHeader ? 'relative w-full' : 'relative'}>
+      <Search className="pointer-events-none absolute left-3.5 sm:left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+      <input
+        ref={searchInputRef}
+        type="text"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        onKeyDown={handleSearchKeyDown}
+        placeholder="Quét mã vạch hoặc tìm tên hàng... [F2]"
+        className={`w-full rounded-xl border border-slate-300 bg-white ${
+          inHeader ? 'py-2' : 'py-2.5 sm:py-3'
+        } pl-10 sm:pl-12 ${
+          search ? 'pr-20 sm:pr-36' : 'pr-14 sm:pr-36'
+        } text-sm sm:text-base font-semibold text-slate-900 shadow-xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15`}
+      />
+      <div className="absolute right-2 sm:right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:gap-1.5">
+        {search && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              searchInputRef.current?.focus();
+            }}
+            title="Xóa tìm kiếm"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+        <div
+          title="Tự động thêm vào giỏ khi quét hoặc gõ đúng mã vạch"
+          className="flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-2 py-1 sm:px-2.5 text-xs font-bold text-blue-700"
+        >
+          <Barcode className="h-4 w-4 text-blue-600" />
+          <span className="hidden sm:inline">Tự động quét</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderCartContent = (showHeader: boolean) => {
+    const isActiveRefContainer = (isDesktopGrid && showHeader) || (!isDesktopGrid && !showHeader);
+    return (
     <>
       {showHeader && (
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
@@ -585,6 +747,7 @@ export function PosPage({
                 onClick={() => {
                   if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
                     setEditingPriceKey(null);
+                    setEditingTotalKey(null);
                     updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
                   }
                 }}
@@ -640,7 +803,10 @@ export function PosPage({
         </button>
       </div>
 
-      <div className="pos-scroll flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-2.5 bg-slate-50/40">
+      <div
+        ref={isActiveRefContainer ? cartListRef : undefined}
+        className="pos-scroll flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-2.5 bg-slate-50/40"
+      >
         {activeCart.items.length === 0 ? (
           <div className="flex h-56 flex-col items-center justify-center gap-2 text-slate-400">
             <div className="mb-1 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
@@ -681,11 +847,32 @@ export function PosPage({
               updateItemPrice(item.key, editingPriceDraft);
               setEditingPriceKey(null);
             };
+            const computedLineTotal = roundVND(item.quantity * item.unit_price);
+            const lineTotal = getCartItemLineTotal(item);
+            const hasCustomLineTotal =
+              item.custom_line_total !== undefined && lineTotal !== computedLineTotal;
+            const isEditingTotal = editingTotalKey === item.key;
+            const commitTotalEdit = () => {
+              updateItemLineTotal(item.key, editingTotalDraft);
+              setEditingTotalKey(null);
+            };
 
             return (
               <div
                 key={item.key}
-                className="rounded-xl border border-slate-200 bg-white p-3 sm:p-3.5 shadow-2xs hover:border-slate-300 transition"
+                ref={
+                  isActiveRefContainer
+                    ? (el) => {
+                        if (el) cartItemRefs.current[item.key] = el;
+                        else delete cartItemRefs.current[item.key];
+                      }
+                    : undefined
+                }
+                className={`rounded-xl border p-3 sm:p-3.5 shadow-2xs transition ${
+                  highlightedKey === item.key
+                    ? 'border-blue-400 ring-2 ring-blue-500/35 bg-blue-50/40'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
@@ -781,6 +968,7 @@ export function PosPage({
                       <button
                         type="button"
                         onClick={() => {
+                          setEditingTotalKey(null);
                           setEditingPriceKey(item.key);
                           setEditingPriceDraft(item.unit_price);
                         }}
@@ -807,6 +995,7 @@ export function PosPage({
                     <button
                       type="button"
                       onClick={() => {
+                        setEditingTotalKey(null);
                         setEditingPriceKey(item.key);
                         setEditingPriceDraft(item.unit_price);
                       }}
@@ -862,8 +1051,98 @@ export function PosPage({
                     </button>
                   </div>
 
-                  <div className="min-w-[5.5rem] whitespace-nowrap text-right text-base font-extrabold text-blue-700 tabular-nums">
-                    {formatVND(roundVND(item.quantity * item.unit_price))}
+                  <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                    {isEditingTotal ? (
+                      <>
+                        <VndInput
+                          autoFocus
+                          value={editingTotalDraft}
+                          onChange={setEditingTotalDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitTotalEdit();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingTotalKey(null);
+                            }
+                          }}
+                          wrapperClassName="w-32"
+                          className="rounded-lg border border-blue-500 bg-white px-2.5 py-1.5 text-sm font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        />
+                        <button
+                          type="button"
+                          onClick={commitTotalEdit}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-extrabold text-white hover:bg-blue-700 transition"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Lưu
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTotalKey(null)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 transition"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Hủy
+                        </button>
+                        {editingTotalDraft !== computedLineTotal && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateItemLineTotal(item.key, undefined);
+                              setEditingTotalKey(null);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 transition"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Gốc
+                          </button>
+                        )}
+                      </>
+                    ) : hasCustomLineTotal ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPriceKey(null);
+                            setEditingTotalKey(item.key);
+                            setEditingTotalDraft(lineTotal);
+                          }}
+                          title="Bấm để sửa thành tiền sản phẩm này"
+                          className="inline-flex flex-wrap items-center justify-end gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-right text-sm font-extrabold text-amber-900 hover:bg-amber-100 transition"
+                        >
+                          <span className="whitespace-nowrap tabular-nums">{formatVND(lineTotal)}</span>
+                          <span className="whitespace-nowrap text-xs font-bold line-through opacity-70 tabular-nums">
+                            {formatVND(computedLineTotal)}
+                          </span>
+                          <Pencil className="h-3.5 w-3.5 shrink-0" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateItemLineTotal(item.key, undefined)}
+                          title="Khôi phục thành tiền gốc"
+                          aria-label="Khôi phục thành tiền gốc"
+                          className="inline-flex items-center justify-center rounded-lg border border-amber-200 bg-white p-1.5 text-amber-700 hover:bg-amber-50 transition"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPriceKey(null);
+                          setEditingTotalKey(item.key);
+                          setEditingTotalDraft(lineTotal);
+                        }}
+                        title="Bấm để sửa thành tiền sản phẩm này"
+                        className="group inline-flex min-w-[5.5rem] items-center justify-end gap-1 rounded-lg px-1.5 py-1 text-right text-base font-extrabold text-blue-700 hover:bg-blue-50 transition"
+                      >
+                        <span className="whitespace-nowrap tabular-nums">{formatVND(lineTotal)}</span>
+                        <Pencil className="h-3.5 w-3.5 shrink-0 opacity-60 transition group-hover:opacity-100" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -948,49 +1227,19 @@ export function PosPage({
         </button>
       </div>
     </>
-  );
+    );
+  };
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-12 lg:h-[calc(100vh-4.75rem)]">
+      {isDesktopGrid && desktopSearchSlot
+        ? createPortal(renderSearchBar(true), desktopSearchSlot)
+        : null}
+
       {/* Left: Search + Categories + Product Grid */}
-      <div className="flex min-w-0 flex-col gap-2.5 sm:gap-3 lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+      <div className="flex min-w-0 flex-col gap-2.5 sm:gap-3 lg:col-span-4 xl:col-span-4 lg:overflow-hidden">
         {/* Barcode / Search Input */}
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3.5 sm:left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Quét mã vạch hoặc tìm tên hàng... [F2]"
-            className={`w-full rounded-xl border border-slate-300 bg-white py-2.5 sm:py-3 pl-10 sm:pl-12 ${
-              search ? 'pr-20 sm:pr-36' : 'pr-14 sm:pr-36'
-            } text-sm sm:text-base font-semibold text-slate-900 shadow-xs transition focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15`}
-          />
-          <div className="absolute right-2 sm:right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:gap-1.5">
-            {search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  searchInputRef.current?.focus();
-                }}
-                title="Xóa tìm kiếm"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-            <div
-              title="Tự động thêm vào giỏ khi quét hoặc gõ đúng mã vạch"
-              className="flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50 px-2 py-1 sm:px-2.5 text-xs font-bold text-blue-700"
-            >
-              <Barcode className="h-4 w-4 text-blue-600" />
-              <span className="hidden sm:inline">Tự động quét</span>
-            </div>
-          </div>
-        </div>
+        {(!isDesktopGrid || !desktopSearchSlot) && renderSearchBar(false)}
 
         {/* Category Filter Pills */}
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-1">
@@ -1060,7 +1309,7 @@ export function PosPage({
                         addToCart(p, p.base_unit, 1);
                       }
                     }}
-                    className={`group flex min-h-[8.5rem] min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-l-4 bg-white p-3 sm:p-3.5 shadow-xs transition hover:border-blue-400 hover:shadow-md active:scale-[0.98] ${
+                    className={`group flex min-h-[8.5rem] lg:min-h-0 min-w-0 cursor-pointer flex-col justify-between rounded-xl border border-l-4 bg-white p-3 sm:p-3.5 lg:p-3 shadow-xs transition hover:border-blue-400 hover:shadow-md active:scale-[0.98] ${
                       isExpiring
                         ? 'border-slate-200 border-l-rose-500'
                         : isNegative
@@ -1184,7 +1433,7 @@ export function PosPage({
       </div>
 
       {/* Desktop Right Column: Held Orders + Active Cart + Checkout */}
-      <div className="pos-card hidden lg:flex min-h-[520px] flex-col rounded-2xl lg:col-span-6 xl:col-span-6 lg:overflow-hidden">
+      <div className="pos-card hidden lg:flex min-h-[520px] flex-col rounded-2xl lg:col-span-8 xl:col-span-8 lg:overflow-hidden">
         {renderCartContent(true)}
       </div>
 
@@ -1255,7 +1504,7 @@ export function PosPage({
       {/* Mobile Cart Full-Sheet Drawer */}
       {mobileCartOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex flex-col bg-slate-50">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))]">
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
                 <ShoppingCart className="h-4 w-4" />
@@ -1282,6 +1531,7 @@ export function PosPage({
                   onClick={() => {
                     if (window.confirm(`Xóa toàn bộ ${activeCart.items.length} món trong "${activeCart.label}"?`)) {
                       setEditingPriceKey(null);
+                      setEditingTotalKey(null);
                       updateActiveCart((c) => ({ ...c, items: [], discountValue: 0 }));
                     }
                   }}
@@ -1365,6 +1615,7 @@ export function PosPage({
                   },
                 ],
               }));
+              markItemAdded(key);
               onToast(`Đã thêm sản phẩm tạm: ${name}`);
             }
             setTempModalState({ open: false, promotingItem: null });
@@ -1437,6 +1688,9 @@ export function PosPage({
                 unit_name: i.unit_name,
                 quantity: i.quantity,
                 unit_price: i.unit_price,
+                ...(i.custom_line_total !== undefined
+                  ? { line_total: roundVND(i.custom_line_total) }
+                  : {}),
                 ...(i.is_temporary
                   ? {
                       product_name: i.product_name,
@@ -1450,6 +1704,7 @@ export function PosPage({
               ...params,
             });
             setEditingPriceKey(null);
+            setEditingTotalKey(null);
             updateActiveCart((c) => ({
               ...c,
               items: [],

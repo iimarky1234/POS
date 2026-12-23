@@ -206,6 +206,7 @@ export interface CreateOrderItemInput {
   unit_name: string;
   quantity: number;
   unit_price?: number;
+  line_total?: number;
   unit_cost?: number;
   is_temporary?: boolean;
 }

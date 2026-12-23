@@ -218,7 +218,7 @@ export function CameraCaptureModal({
       />
 
       {/* Top Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/90 px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-slate-950/90 px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="min-w-0 flex-1 truncate text-sm font-extrabold sm:text-base">
           {title}
         </div>

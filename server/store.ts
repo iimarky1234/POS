@@ -2168,7 +2168,14 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         }
         const unitCost = roundVND(Math.max(0, Number(itemIn.unit_cost) || 0));
         const unitName = String(itemIn.unit_name || '').trim() || 'Cái';
-        const lineTotal = roundVND(qty * unitPrice);
+        let lineTotal = roundVND(qty * unitPrice);
+        if (itemIn.line_total !== undefined && itemIn.line_total !== null) {
+          const customLineTotal = roundVND(Number(itemIn.line_total));
+          if (!Number.isFinite(customLineTotal) || customLineTotal < 0) {
+            throw new Error(`Thành tiền không hợp lệ cho ${tempName}.`);
+          }
+          lineTotal = customLineTotal;
+        }
         const roundedItemCost = roundVND(qty * unitCost);
         const lineProfit = roundVND(lineTotal - roundedItemCost);
 
@@ -2219,7 +2226,14 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         throw new Error(`Đơn giá không hợp lệ cho ${product.name}.`);
       }
       const baseQuantity = roundQty(qty * conversionRate);
-      const lineTotal = roundVND(qty * unitPrice);
+      let lineTotal = roundVND(qty * unitPrice);
+      if (itemIn.line_total !== undefined && itemIn.line_total !== null) {
+        const customLineTotal = roundVND(Number(itemIn.line_total));
+        if (!Number.isFinite(customLineTotal) || customLineTotal < 0) {
+          throw new Error(`Thành tiền không hợp lệ cho ${product.name}.`);
+        }
+        lineTotal = customLineTotal;
+      }
 
       let remainingToDeduct = baseQuantity;
       const allocations: BatchAllocation[] = [];

@@ -72,7 +72,7 @@ export function ImageLightboxModal({
         }
       }}
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-950/60 px-4 py-3 text-white">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-950/60 px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] text-white">
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-extrabold sm:text-base">{title}</div>
           {subtitle && (

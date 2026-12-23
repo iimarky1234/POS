@@ -11,6 +11,12 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
   },
+  plugins: {
+    SystemBars: {
+      style: 'LIGHT',
+      initialViewportFitValueHint: 'cover',
+    },
+  },
 };
 
 export default config;

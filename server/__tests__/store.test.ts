@@ -414,6 +414,85 @@ describe('SQLite Store: Multi-unit FEFO, Negative Stock, Debt & Void', () => {
     ).rejects.toThrow('Đơn giá không hợp lệ');
   });
 
+  it('uses custom line_total for regular products and updates subtotal, total, and profit', async () => {
+    const order = await createOrder({
+      items: [
+        {
+          product_id: 'prod_01',
+          unit_name: 'Gói',
+          quantity: 3,
+          unit_price: 10000,
+          line_total: 25000,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 25000,
+    });
+
+    expect(order.subtotal).toBe(25000);
+    expect(order.total).toBe(25000);
+    expect(order.items?.[0].line_total).toBe(25000);
+    expect(order.profit).toBe(Math.round(25000 - order.total_cost));
+  });
+
+  it('uses custom line_total for temporary products and rejects invalid negative line_total', async () => {
+    const order = await createOrder({
+      items: [
+        {
+          product_id: '',
+          product_name: 'Bó rau tổng hợp',
+          unit_name: 'Bó',
+          quantity: 3,
+          unit_price: 10000,
+          unit_cost: 5000,
+          line_total: 25000,
+          is_temporary: true,
+        },
+      ],
+      payment_method: 'cash',
+      paid_amount: 25000,
+    });
+
+    expect(order.subtotal).toBe(25000);
+    expect(order.total).toBe(25000);
+    expect(order.items?.[0].line_total).toBe(25000);
+    expect(order.profit).toBe(10000);
+
+    await expect(
+      createOrder({
+        items: [
+          {
+            product_id: '',
+            product_name: 'Bó rau tổng hợp',
+            unit_name: 'Bó',
+            quantity: 1,
+            unit_price: 10000,
+            line_total: -5000,
+            is_temporary: true,
+          },
+        ],
+        payment_method: 'cash',
+        paid_amount: 0,
+      })
+    ).rejects.toThrow('Thành tiền không hợp lệ cho Bó rau tổng hợp.');
+
+    await expect(
+      createOrder({
+        items: [
+          {
+            product_id: 'prod_01',
+            unit_name: 'Gói',
+            quantity: 1,
+            unit_price: 10000,
+            line_total: -1000,
+          },
+        ],
+        payment_method: 'cash',
+        paid_amount: 0,
+      })
+    ).rejects.toThrow('Thành tiền không hợp lệ');
+  });
+
   it('maps Open Food Facts & Open Beauty Facts products to Vietnamese POS categories and units', () => {
     const drink = mapExternalProduct(
       '8935049500544',
