@@ -102,6 +102,28 @@ function triggerUnauthorized(): void {
   unauthorizedHandler?.();
 }
 
+export class ApiHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiHttpError';
+    this.status = status;
+  }
+}
+
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof ApiHttpError) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (err instanceof TypeError) return true;
+  if (
+    err instanceof Error &&
+    /failed to fetch|networkerror|load failed|network request failed/i.test(err.message)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = getAuthHeaders(options?.headers);
   if (!headers['Content-Type'] && !headers['content-type']) {
@@ -116,12 +138,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (res.status === 401) {
     const data = await res.json().catch(() => ({}));
     triggerUnauthorized();
-    throw new Error(data?.error || 'Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng.');
+    throw new ApiHttpError(
+      data?.error || 'Phiên đăng nhập đã hết hạn hoặc mã truy cập không đúng.',
+      res.status
+    );
   }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.error || `Lỗi kết nối (${res.status})`);
+    throw new ApiHttpError(data?.error || `Lỗi kết nối (${res.status})`, res.status);
   }
   return data as T;
 }
@@ -360,10 +385,29 @@ export const api = {
       }
     };
 
+    const handleOnline = () => {
+      if (disposed) return;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      attempt = 0;
+      if (!activeController) {
+        void connect();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+    }
+
     void connect();
 
     return () => {
       disposed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+      }
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;

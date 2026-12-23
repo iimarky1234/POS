@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  CloudUpload,
+  Loader2,
   Map as MapIcon,
   Package,
   PanelLeftClose,
@@ -24,8 +26,9 @@ import type {
   StoreSettings,
   SyncResource,
   UiScale,
+  UpsertProductInput,
 } from '../shared/types.ts';
-import { api, setUnauthorizedHandler } from './api.ts';
+import { api, isNetworkError, setUnauthorizedHandler } from './api.ts';
 import { ReceiptK58 } from './components/ReceiptK58.tsx';
 import { ReceiptModal } from './components/ReceiptModal.tsx';
 import { ServerConnectScreen } from './components/ServerConnectScreen.tsx';
@@ -40,6 +43,14 @@ import {
   readBootstrapCache,
   writeBootstrapCache,
 } from './lib/localCache.ts';
+import {
+  enqueuePendingProduct,
+  flushPendingProductQueue,
+  listPendingProducts,
+  removePendingProduct,
+  updatePendingProduct,
+  type PendingProductItem,
+} from './lib/offlineQueue.ts';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { DebtPage } from './pages/DebtPage.tsx';
 import { InventoryPage } from './pages/InventoryPage.tsx';
@@ -49,6 +60,9 @@ import { StoreMapPage, type ProductLocationInfo } from './pages/StoreMapPage.tsx
 
 type NavTab = 'pos' | 'inventory' | 'map' | 'debt' | 'orders' | 'dashboard';
 type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
+export type CreateProductOutcome =
+  | { queued: false; product: ProductWithDetails }
+  | { queued: true; item: PendingProductItem };
 
 const UI_SCALE_STORAGE_KEY = 'pos_ui_scale';
 const SIDEBAR_STORAGE_KEY = 'pos_sidebar_collapsed';
@@ -172,6 +186,10 @@ export function App() {
   const [syncTick, setSyncTick] = useState(0);
   const [toast, setToast] = useState<string>('');
   const [showSettings, setShowSettings] = useState(false);
+  const [pendingProducts, setPendingProducts] = useState<PendingProductItem[]>([]);
+  const [syncingPendingProducts, setSyncingPendingProducts] = useState(false);
+  const flushingQueueRef = useRef(false);
+  const prevConnectionStatusRef = useRef<ConnectionStatus>(connectionStatus);
   const hasFreshServerDataRef = useRef(false);
 
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
@@ -367,6 +385,177 @@ export function App() {
     setMapHighlightProductId(productId);
     setActiveTab('map');
   }, []);
+
+  const flushPendingProducts = useCallback(
+    async (includeErrors = false) => {
+      if (flushingQueueRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      flushingQueueRef.current = true;
+      setSyncingPendingProducts(true);
+      try {
+        const result = await flushPendingProductQueue({
+          serverUrl,
+          includeErrors,
+          createProduct: (input) => api.createProduct(input),
+          uploadProductImage: (productId, dataUrl) =>
+            api.uploadProductImage(productId, dataUrl),
+          isOfflineError: isNetworkError,
+          onQueueChanged: (items) => setPendingProducts(items),
+        });
+        setPendingProducts(result.remaining);
+        if (result.syncedCount > 0) {
+          await reloadResource('products');
+        }
+        if (result.syncedCount > 0 && result.failedCount > 0) {
+          showToast(
+            `Đã đồng bộ ${result.syncedCount} sản phẩm; còn ${result.failedCount} sản phẩm lỗi — vui lòng kiểm tra trong Kho hàng.`
+          );
+        } else if (result.syncedCount > 0) {
+          showToast(
+            result.imageWarningCount > 0
+              ? `Đã tự đồng bộ ${result.syncedCount} sản phẩm (${result.imageWarningCount} ảnh chưa tải được).`
+              : `Đã tự đồng bộ ${result.syncedCount} sản phẩm lên máy chủ.`
+          );
+        } else if (result.failedCount > 0) {
+          showToast(
+            `Có ${result.failedCount} sản phẩm lỗi đồng bộ — vui lòng kiểm tra trong Kho hàng.`
+          );
+        }
+      } finally {
+        flushingQueueRef.current = false;
+        setSyncingPendingProducts(false);
+      }
+    },
+    [serverUrl, reloadResource, showToast]
+  );
+
+  useEffect(() => {
+    if (!connected) {
+      setPendingProducts([]);
+      return;
+    }
+    let cancelled = false;
+    void listPendingProducts(serverUrl).then((items) => {
+      if (cancelled) return;
+      setPendingProducts(items);
+      const hasActionable = items.some(
+        (item) => item.status === 'pending' || item.status === 'syncing'
+      );
+      if (hasActionable && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void flushPendingProducts(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connected, serverUrl, flushPendingProducts]);
+
+  useEffect(() => {
+    const prev = prevConnectionStatusRef.current;
+    prevConnectionStatusRef.current = connectionStatus;
+    if (
+      connected &&
+      connectionStatus === 'connected' &&
+      (prev === 'reconnecting' || prev === 'disconnected')
+    ) {
+      void flushPendingProducts(false);
+      void loadAll();
+    }
+  }, [connected, connectionStatus, flushPendingProducts, loadAll]);
+
+  useEffect(() => {
+    if (!connected || typeof window === 'undefined') return;
+    const handleOnline = () => {
+      void flushPendingProducts(false);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [connected, flushPendingProducts]);
+
+  const handleCreateProduct = useCallback(
+    async (
+      input: UpsertProductInput,
+      options?: { imageDataUrl?: string; replacePendingId?: string }
+    ): Promise<CreateProductOutcome> => {
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (online) {
+        try {
+          const created = await api.createProduct(input);
+          let imageWarning = '';
+          if (options?.imageDataUrl) {
+            try {
+              await api.uploadProductImage(created.id, options.imageDataUrl);
+            } catch (err) {
+              imageWarning =
+                err instanceof Error
+                  ? ` nhưng chưa tải được ảnh: ${err.message}`
+                  : ' nhưng chưa tải được ảnh.';
+            }
+          }
+          if (options?.replacePendingId) {
+            await removePendingProduct(options.replacePendingId);
+            setPendingProducts(await listPendingProducts(serverUrl));
+          }
+          await reloadResource('products');
+          showToast(
+            imageWarning
+              ? `Đã lưu sản phẩm "${created.name}"${imageWarning}`
+              : `Đã lưu sản phẩm "${created.name}" vào kho.`
+          );
+          return { queued: false, product: created };
+        } catch (err) {
+          if (!isNetworkError(err)) {
+            throw err;
+          }
+        }
+      }
+
+      let item: PendingProductItem;
+      if (options?.replacePendingId) {
+        const existing = pendingProducts.find((p) => p.id === options.replacePendingId);
+        item = {
+          id: options.replacePendingId,
+          serverUrl,
+          createdAt: existing?.createdAt ?? new Date().toISOString(),
+          input,
+          ...(options.imageDataUrl ? { imageDataUrl: options.imageDataUrl } : {}),
+          status: 'pending',
+          error: undefined,
+        };
+        await updatePendingProduct(item);
+      } else {
+        item = await enqueuePendingProduct(serverUrl, input, options?.imageDataUrl);
+      }
+      setPendingProducts(await listPendingProducts(serverUrl));
+      showToast(
+        `Đang ngoại tuyến — đã lưu tạm "${input.name}" vào hàng đợi, sẽ tự đồng bộ khi có mạng.`
+      );
+      return { queued: true, item };
+    },
+    [pendingProducts, reloadResource, serverUrl, showToast]
+  );
+
+  const handleQueueOfflineProducts = useCallback(
+    async (items: UpsertProductInput[]) => {
+      if (items.length === 0) return;
+      for (const item of items) {
+        await enqueuePendingProduct(serverUrl, item);
+      }
+      setPendingProducts(await listPendingProducts(serverUrl));
+      showToast(
+        `Đang ngoại tuyến — đã đưa ${items.length} sản phẩm vào hàng đợi tự đồng bộ.`
+      );
+    },
+    [serverUrl, showToast]
+  );
+
+  const handleDiscardPendingProduct = useCallback(
+    async (id: string) => {
+      await removePendingProduct(id);
+      setPendingProducts(await listPendingProducts(serverUrl));
+    },
+    [serverUrl]
+  );
 
   const handleProductUpdated = useCallback((updated: ProductWithDetails) => {
     setProducts((prev) =>
@@ -684,6 +873,41 @@ export function App() {
                   <span className="hidden sm:inline">{statusUi.label}</span>
                 </button>
 
+                {pendingProducts.length > 0 && (() => {
+                  const hasError = pendingProducts.some((p) => p.status === 'error');
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('inventory');
+                        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                          void flushPendingProducts(true);
+                        }
+                      }}
+                      title={
+                        hasError
+                          ? `Có ${pendingProducts.length} sản phẩm chờ đồng bộ (có lỗi) — Bấm để mở Kho hàng và thử lại`
+                          : `${pendingProducts.length} sản phẩm chờ đồng bộ — Bấm để mở Kho hàng`
+                      }
+                      className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 sm:px-2.5 text-xs font-extrabold transition ${
+                        hasError
+                          ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                          : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      }`}
+                    >
+                      {syncingPendingProducts ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <CloudUpload className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="hidden sm:inline">
+                        Chờ đồng bộ ({pendingProducts.length})
+                      </span>
+                      <span className="sm:hidden">({pendingProducts.length})</span>
+                    </button>
+                  );
+                })()}
+
                 <div
                   role="group"
                   aria-label="Cỡ hiển thị giao diện"
@@ -757,12 +981,7 @@ export function App() {
                     productLocations={productLocations}
                     desktopSearchSlot={posHeaderSlot}
                     onFindOnMap={handleFindOnMap}
-                    onCreateProduct={async (input) => {
-                      const created = await api.createProduct(input);
-                      await reloadResource('products');
-                      showToast(`Đã lưu sản phẩm "${created.name}" vào kho.`);
-                      return created;
-                    }}
+                    onCreateProduct={(input) => handleCreateProduct(input)}
                     onCreateCustomer={async (input) => {
                       const created = await api.createCustomer(input);
                       setCustomers((prev) => [...prev, created]);
@@ -797,12 +1016,14 @@ export function App() {
                     onDeleteCategory={handleDeleteCategory}
                     onSetDefaultCategory={handleSetDefaultCategory}
                     initialFilter={inventoryFilter}
-                    onCreateProduct={async (input) => {
-                      const created = await api.createProduct(input);
-                      await reloadResource('products');
-                      showToast('Đã thêm sản phẩm mới vào kho.');
-                      return created;
+                    pendingProducts={pendingProducts}
+                    syncingPendingProducts={syncingPendingProducts}
+                    onRetryPendingProducts={() => {
+                      void flushPendingProducts(true);
                     }}
+                    onDiscardPendingProduct={handleDiscardPendingProduct}
+                    onQueueOfflineProducts={handleQueueOfflineProducts}
+                    onCreateProduct={handleCreateProduct}
                     onUpdateProduct={async (id, input) => {
                       await api.updateProduct(id, input);
                       await reloadResource('products');

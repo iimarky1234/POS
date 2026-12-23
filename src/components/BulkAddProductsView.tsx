@@ -21,7 +21,7 @@ import {
   parseBulkPasteText,
 } from '../../shared/bulkProducts.ts';
 import type { ProductWithDetails, UpsertProductInput } from '../../shared/types.ts';
-import { api } from '../api.ts';
+import { api, isNetworkError } from '../api.ts';
 import { VndInput } from './VndInput.tsx';
 
 const BULK_DRAFT_STORAGE_KEY = 'pos_bulk_add_draft_v1';
@@ -60,6 +60,7 @@ interface BulkAddProductsViewProps {
   defaultCategory?: string;
   onAddCategory: (name: string) => Promise<string>;
   onSaved: (createdCount: number) => Promise<void>;
+  onQueueOfflineProducts?: (items: UpsertProductInput[]) => Promise<void>;
   onBack: () => void;
 }
 
@@ -145,6 +146,7 @@ export function BulkAddProductsView({
   defaultCategory,
   onAddCategory,
   onSaved,
+  onQueueOfflineProducts,
   onBack,
 }: BulkAddProductsViewProps) {
   const initial = useMemo(() => loadInitialDraft(defaultCategory), []);
@@ -446,7 +448,32 @@ export function BulkAddProductsView({
 
     setSaving(true);
     setSaveBanner(null);
+
+    const queueAndClearValidRows = async () => {
+      await onQueueOfflineProducts!(payload);
+      const queuedIds = new Set(validEntries.map((entry) => entry.row.row_id));
+      setRows((prev) => {
+        const remaining = prev.filter((r) => !queuedIds.has(r.row_id) && !isRowBlank(r));
+        return remaining.length > 0
+          ? remaining
+          : [createEmptyRow(defaults), createEmptyRow(defaults), createEmptyRow(defaults)];
+      });
+      setSaveBanner({
+        ok: true,
+        text: `Đang ngoại tuyến — đã đưa ${payload.length} sản phẩm vào hàng đợi tự đồng bộ khi có mạng.`,
+      });
+    };
+
     try {
+      if (
+        onQueueOfflineProducts &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine === false
+      ) {
+        await queueAndClearValidRows();
+        return;
+      }
+
       const res = await api.bulkCreateProducts(payload);
       const failedByValidIndex = new Map(res.errors.map((e) => [e.index, e.reason]));
       const succeededRowIds = new Set<string>();
@@ -487,10 +514,14 @@ export function BulkAddProductsView({
             : `Đã lưu thành công tất cả ${res.created.length} sản phẩm mới vào kho!`,
       });
     } catch (err) {
-      setSaveBanner({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Lỗi khi lưu danh sách sản phẩm.',
-      });
+      if (onQueueOfflineProducts && isNetworkError(err)) {
+        await queueAndClearValidRows();
+      } else {
+        setSaveBanner({
+          ok: false,
+          text: err instanceof Error ? err.message : 'Lỗi khi lưu danh sách sản phẩm.',
+        });
+      }
     } finally {
       setSaving(false);
     }

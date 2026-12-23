@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  CloudUpload,
   Copy,
   Download,
   Edit3,
@@ -59,6 +60,7 @@ import { ImageLightboxModal } from '../components/ImageLightboxModal.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 import { compressImageFileToDataUrl } from '../lib/imageUpload.ts';
+import type { PendingProductItem } from '../lib/offlineQueue.ts';
 import {
   buildProductSearchIndex,
   matchesIndexedProduct,
@@ -81,7 +83,15 @@ interface InventoryPageProps {
   onDeleteCategory: (name: string) => Promise<void>;
   onSetDefaultCategory: (name: string) => Promise<void>;
   initialFilter?: 'all' | 'expiring' | 'low';
-  onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
+  pendingProducts?: PendingProductItem[];
+  syncingPendingProducts?: boolean;
+  onRetryPendingProducts?: () => void;
+  onDiscardPendingProduct?: (id: string) => Promise<void>;
+  onQueueOfflineProducts?: (items: UpsertProductInput[]) => Promise<void>;
+  onCreateProduct: (
+    input: UpsertProductInput,
+    options?: { imageDataUrl?: string; replacePendingId?: string }
+  ) => Promise<{ queued: boolean; product?: ProductWithDetails } | ProductWithDetails | void>;
   onUpdateProduct: (id: string, input: UpsertProductInput) => Promise<void>;
   onDeleteProduct: (id: string) => Promise<void>;
   onBulkDelete: (ids: string[]) => Promise<void>;
@@ -104,6 +114,11 @@ export function InventoryPage({
   onDeleteCategory,
   onSetDefaultCategory,
   initialFilter = 'all',
+  pendingProducts = [],
+  syncingPendingProducts = false,
+  onRetryPendingProducts,
+  onDiscardPendingProduct,
+  onQueueOfflineProducts,
   onCreateProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -126,6 +141,7 @@ export function InventoryPage({
   const [loadingLogs, setLoadingLogs] = useState(false);
 
   const [editingProduct, setEditingProduct] = useState<ProductWithDetails | 'new' | null>(null);
+  const [editingPending, setEditingPending] = useState<PendingProductItem | null>(null);
   const [cloneSource, setCloneSource] = useState<ProductWithDetails | null>(null);
   const [showBulkAdd, setShowBulkAdd] = useState(false);
   const [stockInTarget, setStockInTarget] = useState<ProductWithDetails | null>(null);
@@ -167,6 +183,7 @@ export function InventoryPage({
       if (
         showBulkAdd ||
         editingProduct ||
+        editingPending ||
         stockInTarget ||
         adjustTarget ||
         showImportModal ||
@@ -181,6 +198,7 @@ export function InventoryPage({
         setShowBulkAdd(true);
       } else {
         setCloneSource(null);
+        setEditingPending(null);
         setEditingProduct('new');
       }
     };
@@ -189,6 +207,7 @@ export function InventoryPage({
   }, [
     showBulkAdd,
     editingProduct,
+    editingPending,
     stockInTarget,
     adjustTarget,
     showImportModal,
@@ -332,6 +351,7 @@ export function InventoryPage({
         categories={categories}
         defaultCategory={effectiveDefaultCategory}
         onAddCategory={onAddCategory}
+        onQueueOfflineProducts={onQueueOfflineProducts}
         onSaved={async (count) => {
           await onImported();
           onToast?.(`Đã thêm ${count} sản phẩm mới vào kho.`);
@@ -605,6 +625,152 @@ export function InventoryPage({
         </div>
       ) : (
         <>
+          {pendingProducts.length > 0 && (() => {
+            const hasError = pendingProducts.some((item) => item.status === 'error');
+            return (
+              <div
+                className={`rounded-2xl border-2 p-3 sm:p-4 shadow-sm ${
+                  hasError
+                    ? 'border-rose-300 bg-rose-50/90'
+                    : 'border-amber-300 bg-amber-50/90'
+                }`}
+              >
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                        hasError
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {syncingPendingProducts ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CloudUpload className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div
+                        className={`text-sm font-extrabold ${
+                          hasError ? 'text-rose-900' : 'text-amber-900'
+                        }`}
+                      >
+                        Chờ đồng bộ lên máy chủ ({pendingProducts.length})
+                      </div>
+                      <p
+                        className={`text-xs font-medium ${
+                          hasError ? 'text-rose-800/80' : 'text-amber-800/80'
+                        }`}
+                      >
+                        Sản phẩm tạo khi ngoại tuyến sẽ tự động đồng bộ ngay khi có mạng.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncingPendingProducts}
+                    onClick={() => onRetryPendingProducts?.()}
+                    className={`flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
+                      hasError
+                        ? 'bg-rose-600 hover:bg-rose-700'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
+                  >
+                    {syncingPendingProducts ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="h-3.5 w-3.5" />
+                    )}
+                    {syncingPendingProducts ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+                  </button>
+                </div>
+
+                <div className="mt-3 divide-y divide-black/5 rounded-xl border border-black/10 bg-white/90">
+                  {pendingProducts.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-col gap-2 p-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                          {item.imageDataUrl ? (
+                            <img
+                              src={item.imageDataUrl}
+                              alt={item.input.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <ImageIcon className="h-4 w-4 text-slate-300" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-extrabold text-slate-900">
+                              {item.input.name}
+                            </span>
+                            {item.status === 'syncing' ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-blue-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-blue-800">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                Đang đồng bộ...
+                              </span>
+                            ) : item.status === 'error' ? (
+                              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-rose-800">
+                                Lỗi: {item.error || 'Không thể đồng bộ'}
+                              </span>
+                            ) : (
+                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[0.6875rem] font-extrabold text-amber-800">
+                                Chờ mạng
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-600">
+                            {item.input.barcode && (
+                              <span className="font-mono text-[0.6875rem] text-slate-500">
+                                {item.input.barcode}
+                              </span>
+                            )}
+                            <span>{item.input.category}</span>
+                            <span className="font-extrabold text-emerald-700 tabular-nums">
+                              {formatVND(item.input.sell_price)} / {item.input.base_unit}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={syncingPendingProducts && item.status === 'syncing'}
+                          onClick={() => {
+                            setCloneSource(null);
+                            setEditingPending(item);
+                            setEditingProduct('new');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Sửa &amp; thử lại
+                        </button>
+                        <button
+                          type="button"
+                          disabled={syncingPendingProducts && item.status === 'syncing'}
+                          onClick={() => {
+                            void onDiscardPendingProduct?.(item.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Xóa
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative flex-1 min-w-0">
               <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
@@ -1383,10 +1549,11 @@ export function InventoryPage({
         </>
       )}
 
-      {editingProduct && (
+      {(editingProduct || editingPending) && (
         <ProductFormModal
-          product={editingProduct === 'new' ? null : editingProduct}
-          initialTemplate={editingProduct === 'new' ? cloneSource : null}
+          product={editingProduct && editingProduct !== 'new' ? editingProduct : null}
+          initialTemplate={editingProduct === 'new' && !editingPending ? cloneSource : null}
+          pendingSource={editingPending}
           existingProducts={products}
           categories={categories}
           defaultCategory={effectiveDefaultCategory}
@@ -1395,20 +1562,23 @@ export function InventoryPage({
           onSetDefaultCategory={onSetDefaultCategory}
           onProductUpdated={onProductUpdated}
           onToast={onToast}
-          onSave={async (input) => {
-            if (editingProduct === 'new') {
-              const created = await onCreateProduct(input);
+          onSave={async (input, options) => {
+            if (!editingProduct || editingProduct === 'new') {
+              const result = await onCreateProduct(input, options);
               setEditingProduct(null);
+              setEditingPending(null);
               setCloneSource(null);
-              return created;
+              return result;
             }
             await onUpdateProduct(editingProduct.id, input);
             setEditingProduct(null);
+            setEditingPending(null);
             setCloneSource(null);
             return undefined;
           }}
           onClose={() => {
             setEditingProduct(null);
+            setEditingPending(null);
             setCloneSource(null);
           }}
         />
@@ -2136,6 +2306,7 @@ function ManageCategoriesModal({
 function ProductFormModal({
   product,
   initialTemplate = null,
+  pendingSource = null,
   existingProducts,
   categories,
   defaultCategory,
@@ -2149,6 +2320,7 @@ function ProductFormModal({
 }: {
   product: ProductWithDetails | null;
   initialTemplate?: ProductWithDetails | null;
+  pendingSource?: PendingProductItem | null;
   existingProducts: ProductWithDetails[];
   categories: string[];
   defaultCategory: string;
@@ -2157,50 +2329,91 @@ function ProductFormModal({
   onSetDefaultCategory: (name: string) => Promise<void>;
   onProductUpdated?: (updated: ProductWithDetails) => void;
   onToast?: (msg: string) => void;
-  onSave: (input: UpsertProductInput) => Promise<ProductWithDetails | void>;
+  onSave: (
+    input: UpsertProductInput,
+    options?: { imageDataUrl?: string; replacePendingId?: string }
+  ) => Promise<{ queued: boolean; product?: ProductWithDetails } | ProductWithDetails | void>;
   onClose: () => void;
 }) {
   const template = product || initialTemplate;
+  const pendingInput = !product ? pendingSource?.input ?? null : null;
   const [name, setName] = useState(
-    product ? product.name : initialTemplate ? `${initialTemplate.name} (Bản sao)` : ''
+    product
+      ? product.name
+      : pendingInput
+        ? pendingInput.name
+        : initialTemplate
+          ? `${initialTemplate.name} (Bản sao)`
+          : ''
   );
-  const [sku, setSku] = useState(product?.sku || '');
-  const [barcode, setBarcode] = useState(product?.barcode || '');
+  const [sku, setSku] = useState(product?.sku ?? pendingInput?.sku ?? '');
+  const [barcode, setBarcode] = useState(product?.barcode ?? pendingInput?.barcode ?? '');
   const [category, setCategory] = useState(
-    template?.category || defaultCategory || categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
+    pendingInput?.category ||
+      template?.category ||
+      defaultCategory ||
+      categories[0] ||
+      DEFAULT_PRODUCT_CATEGORIES[0]
   );
   const [addingCategory, setAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
   const [settingDefaultCategory, setSettingDefaultCategory] = useState(false);
   const [categoryError, setCategoryError] = useState('');
-  const [baseUnit, setBaseUnit] = useState(template?.base_unit || 'Cái');
-  const [costPrice, setCostPrice] = useState<number>(template?.cost_price ?? 0);
-  const [sellPrice, setSellPrice] = useState<number>(template?.sell_price ?? 0);
-  const [currentStock, setCurrentStock] = useState(String(product?.current_stock ?? 0));
-  const [minStock, setMinStock] = useState(String(template?.min_stock ?? 5));
-  const [expiryDate, setExpiryDate] = useState(product?.nearest_expiry_date || '');
-  const [isQuickAccess, setIsQuickAccess] = useState(template?.is_quick_access ?? false);
-  const [allowDecimal, setAllowDecimal] = useState(template?.allow_decimal ?? false);
+  const [baseUnit, setBaseUnit] = useState(
+    pendingInput?.base_unit || template?.base_unit || 'Cái'
+  );
+  const [costPrice, setCostPrice] = useState<number>(
+    pendingInput?.cost_price ?? template?.cost_price ?? 0
+  );
+  const [sellPrice, setSellPrice] = useState<number>(
+    pendingInput?.sell_price ?? template?.sell_price ?? 0
+  );
+  const [currentStock, setCurrentStock] = useState(
+    String(product?.current_stock ?? pendingInput?.current_stock ?? 0)
+  );
+  const [minStock, setMinStock] = useState(
+    String(pendingInput?.min_stock ?? template?.min_stock ?? 5)
+  );
+  const [expiryDate, setExpiryDate] = useState(
+    product?.nearest_expiry_date ?? pendingInput?.nearest_expiry_date ?? ''
+  );
+  const [isQuickAccess, setIsQuickAccess] = useState(
+    pendingInput?.is_quick_access ?? template?.is_quick_access ?? false
+  );
+  const [allowDecimal, setAllowDecimal] = useState(
+    pendingInput?.allow_decimal ?? template?.allow_decimal ?? false
+  );
   const [units, setUnits] = useState<
     Array<{ id?: string; unit_name: string; conversion_rate: number; sell_price: number; barcode: string }>
   >(
-    template?.units.map((u) => ({
-      id: product ? u.id : undefined,
+    pendingInput?.units?.map((u) => ({
+      id: u.id,
       unit_name: u.unit_name,
       conversion_rate: u.conversion_rate,
       sell_price: u.sell_price,
-      barcode: product ? u.barcode : '',
-    })) || []
+      barcode: u.barcode ?? '',
+    })) ||
+      template?.units.map((u) => ({
+        id: product ? u.id : undefined,
+        unit_name: u.unit_name,
+        conversion_rate: u.conversion_rate,
+        sell_price: u.sell_price,
+        barcode: product ? u.barcode : '',
+      })) ||
+      []
   );
   const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
   const [lookupStatus, setLookupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [lookupCandidates, setLookupCandidates] = useState<BarcodeCandidate[]>([]);
   const lastLookedUpRef = useRef<{ code: string; at: number } | null>(null);
 
   const [currentImageUrl, setCurrentImageUrl] = useState(product?.image_url || '');
-  const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string>('');
+  const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string>(
+    !product ? pendingSource?.imageDataUrl || '' : ''
+  );
   const [imageWorking, setImageWorking] = useState(false);
   const [imageError, setImageError] = useState('');
   const [showCameraModal, setShowCameraModal] = useState(false);
@@ -2368,6 +2581,7 @@ function ProductFormModal({
     const clean = barcode.trim();
     if (!clean) return;
     if (product && clean === product.barcode.trim()) return;
+    if (pendingSource && clean === (pendingSource.input.barcode || '').trim()) return;
     if (lookingUp || lastLookedUpRef.current?.code === clean) return;
     if (!isValidRetailBarcode(clean)) return;
 
@@ -2376,39 +2590,40 @@ function ProductFormModal({
     }, getBarcodeAutoSubmitDelayMs(clean));
 
     return () => window.clearTimeout(timer);
-  }, [barcode, product, lookingUp]);
+  }, [barcode, product, pendingSource, lookingUp]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError('');
     setSaving(true);
     try {
-      const saved = await onSave({
-        sku,
-        barcode,
-        name,
-        category,
-        base_unit: baseUnit,
-        cost_price: costPrice,
-        sell_price: sellPrice,
-        current_stock: product ? undefined : Number(currentStock) || 0,
-        min_stock: Number(minStock) || 0,
-        nearest_expiry_date: expiryDate,
-        is_quick_access: isQuickAccess,
-        allow_decimal: allowDecimal,
-        units,
-      });
-      if (!product && pendingImageDataUrl && saved?.id) {
-        try {
-          const withImage = await api.uploadProductImage(saved.id, pendingImageDataUrl);
-          onProductUpdated?.(withImage);
-        } catch (err) {
-          onToast?.(
-            err instanceof Error
-              ? `Đã lưu sản phẩm nhưng chưa tải được ảnh: ${err.message}`
-              : 'Đã lưu sản phẩm nhưng chưa tải được ảnh.'
-          );
-        }
-      }
+      await onSave(
+        {
+          sku,
+          barcode,
+          name,
+          category,
+          base_unit: baseUnit,
+          cost_price: costPrice,
+          sell_price: sellPrice,
+          current_stock: product ? undefined : Number(currentStock) || 0,
+          min_stock: Number(minStock) || 0,
+          nearest_expiry_date: expiryDate,
+          is_quick_access: isQuickAccess,
+          allow_decimal: allowDecimal,
+          units,
+        },
+        !product
+          ? {
+              imageDataUrl: pendingImageDataUrl || undefined,
+              replacePendingId: pendingSource?.id,
+            }
+          : undefined
+      );
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Không thể lưu sản phẩm. Vui lòng kiểm tra lại.'
+      );
     } finally {
       setSaving(false);
     }
@@ -2423,7 +2638,11 @@ function ProductFormModal({
               <PackagePlus className="h-5 w-5" />
             </div>
             <h2 className="text-lg font-extrabold text-slate-900">
-              {product ? 'Sửa thông tin sản phẩm' : 'Thêm sản phẩm mới'}
+              {product
+                ? 'Sửa thông tin sản phẩm'
+                : pendingSource
+                  ? 'Sửa sản phẩm chờ đồng bộ'
+                  : 'Thêm sản phẩm mới'}
             </h2>
           </div>
           <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">
@@ -2432,6 +2651,18 @@ function ProductFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-3 sm:space-y-4 sm:p-5">
+          {submitError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
+          {pendingSource?.error && !submitError && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-800">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Lỗi đồng bộ trước đó: {pendingSource.error}</span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
             <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
               {previewImageSrc ? (

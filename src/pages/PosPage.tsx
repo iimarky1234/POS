@@ -89,7 +89,9 @@ interface PosPageProps {
   productLocations?: Record<string, ProductLocationInfo[]>;
   desktopSearchSlot?: HTMLDivElement | null;
   onFindOnMap?: (productId: string) => void;
-  onCreateProduct: (input: UpsertProductInput) => Promise<ProductWithDetails>;
+  onCreateProduct: (
+    input: UpsertProductInput
+  ) => Promise<{ queued: boolean; product?: ProductWithDetails } | ProductWithDetails>;
   onCreateCustomer: (input: { name: string; phone?: string }) => Promise<Customer>;
   onCompleteOrder: (params: CreateOrderInput) => Promise<Order>;
   onToast: (msg: string) => void;
@@ -1629,7 +1631,7 @@ export function PosPage({
             initialStock,
             barcode,
           }) => {
-            const created = await onCreateProduct({
+            const result = await onCreateProduct({
               name,
               category,
               base_unit: unitName,
@@ -1642,6 +1644,56 @@ export function PosPage({
               allow_decimal: quantity % 1 !== 0,
               units: [],
             });
+            if ('queued' in result && result.queued) {
+              if (tempModalState.promotingItem) {
+                const targetKey = tempModalState.promotingItem.key;
+                updateActiveCart((cart) => ({
+                  ...cart,
+                  items: cart.items.map((i) =>
+                    i.key === targetKey
+                      ? {
+                          ...i,
+                          product_name: name,
+                          unit_name: unitName,
+                          quantity,
+                          unit_price: unitPrice,
+                          original_unit_price: unitPrice,
+                          unit_cost: unitCost,
+                        }
+                      : i
+                  ),
+                }));
+              } else {
+                const key = `temp__${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                updateActiveCart((cart) => ({
+                  ...cart,
+                  items: [
+                    ...cart.items,
+                    {
+                      key,
+                      product_id: '',
+                      product_name: name,
+                      unit_name: unitName,
+                      conversion_rate: 1,
+                      quantity,
+                      unit_price: unitPrice,
+                      original_unit_price: unitPrice,
+                      unit_cost: unitCost,
+                      allow_decimal: quantity % 1 !== 0,
+                      is_temporary: true,
+                    },
+                  ],
+                }));
+                markItemAdded(key);
+              }
+              setTempModalState({ open: false, promotingItem: null });
+              return;
+            }
+            const created = 'queued' in result ? result.product : result;
+            if (!created) {
+              setTempModalState({ open: false, promotingItem: null });
+              return;
+            }
             if (tempModalState.promotingItem) {
               const targetKey = tempModalState.promotingItem.key;
               updateActiveCart((cart) => ({
