@@ -56,23 +56,48 @@ if (fs.existsSync(launcherBgPath)) {
 }
 
 const manifest = fs.readFileSync(manifestPath, 'utf8');
+const manifestEol = manifest.includes('\r\n') ? '\r\n' : '\n';
+let patchedManifest = manifest;
 let cleartextStatus = 'already present';
-if (!manifest.includes('android:usesCleartextTraffic')) {
+if (!patchedManifest.includes('android:usesCleartextTraffic')) {
   const appTagPattern = /<application\b([^>]*)>/;
-  if (!appTagPattern.test(manifest)) {
+  if (!appTagPattern.test(patchedManifest)) {
     throw new Error(`Could not find <application> tag in ${manifestPath}`);
   }
-  const eol = manifest.includes('\r\n') ? '\r\n' : '\n';
-  const patchedManifest = manifest.replace(appTagPattern, (_match, attrs) => {
-    if (attrs.includes(eol)) {
+  patchedManifest = patchedManifest.replace(appTagPattern, (_match, attrs) => {
+    if (attrs.includes(manifestEol)) {
       const indentMatch = attrs.match(/(?:\r?\n)([ \t]+)android:/);
       const indent = indentMatch ? indentMatch[1] : '        ';
-      return `<application${attrs}${eol}${indent}android:usesCleartextTraffic="true">`;
+      return `<application${attrs}${manifestEol}${indent}android:usesCleartextTraffic="true">`;
     }
     return `<application${attrs} android:usesCleartextTraffic="true">`;
   });
-  fs.writeFileSync(manifestPath, patchedManifest, 'utf8');
   cleartextStatus = 'injected';
+}
+
+const cameraAdditions = [];
+if (!patchedManifest.includes('android.permission.CAMERA')) {
+  cameraAdditions.push('    <uses-permission android:name="android.permission.CAMERA" />');
+}
+if (!patchedManifest.includes('android.hardware.camera')) {
+  cameraAdditions.push('    <uses-feature android:name="android.hardware.camera" android:required="false" />');
+}
+
+let cameraStatus = 'already present';
+if (cameraAdditions.length > 0) {
+  if (!patchedManifest.includes('</manifest>')) {
+    throw new Error(`Could not find </manifest> tag in ${manifestPath}`);
+  }
+  const block = cameraAdditions.join(manifestEol);
+  patchedManifest = patchedManifest.replace(
+    /[ \t]*<\/manifest>/,
+    (closing) => `${manifestEol}${block}${manifestEol}${closing}`
+  );
+  cameraStatus = cameraAdditions.length === 2 ? 'injected' : 'updated';
+}
+
+if (patchedManifest !== manifest) {
+  fs.writeFileSync(manifestPath, patchedManifest, 'utf8');
 }
 
 const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
@@ -104,5 +129,5 @@ if (patchedGradle !== buildGradle) {
 }
 
 console.log(
-  `[prepare-android] ${addedAndroid ? 'added & synced' : 'synced'} android/ | icons=${copiedIcons} | cleartext=${cleartextStatus} | gradle=${gradleStatus} (versionName="${version}", versionCode=${versionCode})`
+  `[prepare-android] ${addedAndroid ? 'added & synced' : 'synced'} android/ | icons=${copiedIcons} | cleartext=${cleartextStatus} | camera=${cameraStatus} | gradle=${gradleStatus} (versionName="${version}", versionCode=${versionCode})`
 );

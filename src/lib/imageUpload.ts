@@ -17,6 +17,61 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function encodeDrawableToDataUrl(
+  drawable: CanvasImageSource,
+  naturalWidth: number,
+  naturalHeight: number,
+  maxDimension: number,
+  quality: number
+): string {
+  if (!naturalWidth || !naturalHeight) {
+    throw new Error('Ảnh không hợp lệ hoặc bị lỗi kích thước.');
+  }
+
+  const scale = Math.min(1, maxDimension / Math.max(naturalWidth, naturalHeight));
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.');
+  }
+
+  ctx.drawImage(drawable, 0, 0, width, height);
+  let dataUrl = canvas.toDataURL('image/webp', quality);
+
+  if (!dataUrl.startsWith('data:image/webp')) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(drawable, 0, 0, width, height);
+    dataUrl = canvas.toDataURL('image/jpeg', quality);
+  }
+
+  const bytes = estimateDataUrlBytes(dataUrl);
+  if (bytes > MAX_ENCODED_BYTES) {
+    throw new Error('Ảnh sau khi nén vẫn vượt quá 2 MB. Vui lòng chọn ảnh nhỏ hơn.');
+  }
+
+  return dataUrl;
+}
+
+export function compressCanvasToDataUrl(
+  sourceCanvas: HTMLCanvasElement,
+  maxDimension = 512,
+  quality = 0.82
+): string {
+  return encodeDrawableToDataUrl(
+    sourceCanvas,
+    sourceCanvas.width,
+    sourceCanvas.height,
+    maxDimension,
+    quality
+  );
+}
+
 export async function compressImageFileToDataUrl(
   file: File,
   maxDimension = 512,
@@ -29,41 +84,13 @@ export async function compressImageFileToDataUrl(
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImage(objectUrl);
-    const naturalWidth = img.naturalWidth || img.width;
-    const naturalHeight = img.naturalHeight || img.height;
-
-    if (!naturalWidth || !naturalHeight) {
-      throw new Error('Ảnh không hợp lệ hoặc bị lỗi kích thước.');
-    }
-
-    const scale = Math.min(1, maxDimension / Math.max(naturalWidth, naturalHeight));
-    const width = Math.max(1, Math.round(naturalWidth * scale));
-    const height = Math.max(1, Math.round(naturalHeight * scale));
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.');
-    }
-
-    ctx.drawImage(img, 0, 0, width, height);
-    let dataUrl = canvas.toDataURL('image/webp', quality);
-
-    if (!dataUrl.startsWith('data:image/webp')) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      dataUrl = canvas.toDataURL('image/jpeg', quality);
-    }
-
-    const bytes = estimateDataUrlBytes(dataUrl);
-    if (bytes > MAX_ENCODED_BYTES) {
-      throw new Error('Ảnh sau khi nén vẫn vượt quá 2 MB. Vui lòng chọn ảnh nhỏ hơn.');
-    }
-
-    return dataUrl;
+    return encodeDrawableToDataUrl(
+      img,
+      img.naturalWidth || img.width,
+      img.naturalHeight || img.height,
+      maxDimension,
+      quality
+    );
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

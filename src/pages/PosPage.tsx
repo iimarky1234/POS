@@ -39,6 +39,7 @@ import type {
 } from '../../shared/types.ts';
 import { resolveAssetUrl } from '../api.ts';
 import { CheckoutModal } from '../components/CheckoutModal.tsx';
+import { ImageLightboxModal } from '../components/ImageLightboxModal.tsx';
 import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 import {
@@ -156,6 +157,11 @@ export function PosPage({
   const [quickProduct, setQuickProduct] = useState<ProductWithDetails | null>(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
   const [editingPriceKey, setEditingPriceKey] = useState<string | null>(null);
   const [editingPriceDraft, setEditingPriceDraft] = useState<number>(0);
   const [tempModalState, setTempModalState] = useState<{
@@ -1070,7 +1076,16 @@ export function PosPage({
                           src={imgSrc}
                           alt={p.name}
                           loading="lazy"
-                          className={`shrink-0 rounded-lg border border-slate-200 object-cover ${
+                          title="Bấm để xem ảnh lớn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLightbox({
+                              url: imgSrc,
+                              title: p.name,
+                              subtitle: `${formatVND(p.sell_price)} / ${p.base_unit}`,
+                            });
+                          }}
+                          className={`shrink-0 cursor-zoom-in rounded-lg border border-slate-200 object-cover transition hover:ring-2 hover:ring-blue-400 ${
                             uiScale === 'large' ? 'h-14 w-14' : 'h-12 w-12'
                           }`}
                         />
@@ -1445,6 +1460,15 @@ export function PosPage({
             searchInputRef.current?.focus();
           }}
           onClose={() => setShowCheckout(false)}
+        />
+      )}
+
+      {lightbox && (
+        <ImageLightboxModal
+          imageUrl={lightbox.url}
+          title={lightbox.title}
+          subtitle={lightbox.subtitle}
+          onClose={() => setLightbox(null)}
         />
       )}
     </div>

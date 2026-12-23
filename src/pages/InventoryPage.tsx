@@ -52,6 +52,8 @@ import type {
 } from '../../shared/types.ts';
 import { api, resolveAssetUrl } from '../api.ts';
 import { BulkAddProductsView } from '../components/BulkAddProductsView.tsx';
+import { CameraCaptureModal, canUseLiveCamera } from '../components/CameraCaptureModal.tsx';
+import { ImageLightboxModal } from '../components/ImageLightboxModal.tsx';
 import { ImportProductsModal } from '../components/ImportProductsModal.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 import { compressImageFileToDataUrl } from '../lib/imageUpload.ts';
@@ -108,6 +110,7 @@ export function InventoryPage({
 }: InventoryPageProps) {
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const [tab, setTab] = useState<'all' | 'expiring' | 'low' | 'logs'>(initialFilter);
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
@@ -124,6 +127,7 @@ export function InventoryPage({
   const [showImportModal, setShowImportModal] = useState(false);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [showBulkPriceModal, setShowBulkPriceModal] = useState(false);
+  const [lightbox, setLightbox] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkCategory, setBulkCategory] = useState<string>(
     categories[0] || DEFAULT_PRODUCT_CATEGORIES[0]
@@ -213,18 +217,50 @@ export function InventoryPage({
     [productIndex]
   );
 
+  const tabEntries = useMemo(() => {
+    return productIndex.filter((entry) => {
+      if (tab === 'expiring') {
+        return entry.expDays !== null && entry.expDays <= 30;
+      }
+      if (tab === 'low') {
+        return entry.product.current_stock <= entry.product.min_stock;
+      }
+      return true;
+    });
+  }, [productIndex, tab]);
+
+  const categoryOptionsWithCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of tabEntries) {
+      const cat = entry.product.category;
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    const allCats = normalizeCategoryList([
+      ...categories,
+      ...products.map((p) => p.category),
+    ]);
+    return allCats.map((name) => ({ name, count: counts.get(name) || 0 }));
+  }, [categories, products, tabEntries]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'ALL' &&
+      !categoryOptionsWithCounts.some((c) => c.name === selectedCategory)
+    ) {
+      setSelectedCategory('ALL');
+    }
+  }, [selectedCategory, categoryOptionsWithCounts]);
+
   const filteredEntries = useMemo(() => {
     const rawTrimmed = deferredSearch.trim();
     const normQuery = normalizeVi(rawTrimmed);
-    return productIndex.filter((entry) => {
-      if (tab === 'expiring') {
-        if (entry.expDays === null || entry.expDays > 30) return false;
-      } else if (tab === 'low') {
-        if (entry.product.current_stock > entry.product.min_stock) return false;
+    return tabEntries.filter((entry) => {
+      if (selectedCategory !== 'ALL' && entry.product.category !== selectedCategory) {
+        return false;
       }
       return matchesIndexedProduct(entry, normQuery, rawTrimmed);
     });
-  }, [productIndex, tab, deferredSearch]);
+  }, [tabEntries, selectedCategory, deferredSearch]);
 
   const filteredProducts = useMemo(
     () => filteredEntries.map((entry) => entry.product),
@@ -233,7 +269,7 @@ export function InventoryPage({
 
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_PRODUCTS);
-  }, [deferredSearch, tab]);
+  }, [deferredSearch, tab, selectedCategory]);
 
   const visibleEntries = useMemo(
     () => filteredEntries.slice(0, visibleCount),
@@ -568,6 +604,34 @@ export function InventoryPage({
             />
           </div>
 
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('ALL')}
+              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                selectedCategory === 'ALL'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Tất cả ({tabEntries.length})
+            </button>
+            {categoryOptionsWithCounts.map((cat) => (
+              <button
+                key={cat.name}
+                type="button"
+                onClick={() => setSelectedCategory(cat.name)}
+                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                  selectedCategory === cat.name
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {cat.name} ({cat.count})
+              </button>
+            ))}
+          </div>
+
           {selectedIds.size > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-blue-500 bg-blue-50 px-4 py-3 shadow-sm">
               <div className="flex items-center gap-3">
@@ -766,7 +830,16 @@ export function InventoryPage({
                             src={imgSrc}
                             alt={p.name}
                             loading="lazy"
-                            className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 object-cover"
+                            title="Bấm để xem ảnh lớn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLightbox({
+                                url: imgSrc,
+                                title: p.name,
+                                subtitle: `${formatVND(p.sell_price)} / ${p.base_unit}`,
+                              });
+                            }}
+                            className="h-11 w-11 shrink-0 cursor-zoom-in rounded-lg border border-slate-200 object-cover transition hover:ring-2 hover:ring-blue-400"
                           />
                         ) : (
                           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300">
@@ -1063,7 +1136,16 @@ export function InventoryPage({
                                   src={imgSrc}
                                   alt={p.name}
                                   loading="lazy"
-                                  className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                  title="Bấm để xem ảnh lớn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLightbox({
+                                      url: imgSrc,
+                                      title: p.name,
+                                      subtitle: `${formatVND(p.sell_price)} / ${p.base_unit}`,
+                                    });
+                                  }}
+                                  className="h-10 w-10 shrink-0 cursor-zoom-in rounded-lg border border-slate-200 object-cover transition hover:ring-2 hover:ring-blue-400"
                                 />
                               ) : (
                                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300">
@@ -1392,6 +1474,15 @@ export function InventoryPage({
           onClose={() => setShowBulkPriceModal(false)}
         />
       )}
+
+      {lightbox && (
+        <ImageLightboxModal
+          imageUrl={lightbox.url}
+          title={lightbox.title}
+          subtitle={lightbox.subtitle}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1409,9 +1500,6 @@ const BULK_PRICE_ROUNDING_OPTIONS: Array<{ value: BulkPriceRounding; label: stri
   { value: 100, label: '100 ₫' },
   { value: 1, label: '1 ₫' },
 ];
-
-const BULK_PRICE_PRESETS_DELTA = [-15, -10, -5, 5, 10, 15, 20];
-const BULK_PRICE_PRESETS_MARKUP = [5, 10, 15, 20, 25, 30];
 
 function BulkPriceModal({
   products,
@@ -1437,9 +1525,6 @@ function BulkPriceModal({
     Number.isFinite(parsedPercent) &&
     parsedPercent >= minPercent &&
     parsedPercent <= maxPercent;
-
-  const presets =
-    target === 'sell_from_cost' ? BULK_PRICE_PRESETS_MARKUP : BULK_PRICE_PRESETS_DELTA;
 
   const handleSelectTarget = (nextTarget: BulkPriceTarget) => {
     setTarget(nextTarget);
@@ -1499,17 +1584,17 @@ function BulkPriceModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4">
       <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[88vh] sm:rounded-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <Percent className="h-5 w-5" />
+        {/* Compact Sticky Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3.5 py-2.5 sm:px-6 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:h-9 sm:w-9">
+              <Percent className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="truncate text-base font-extrabold text-slate-900 sm:text-lg">
+              <h2 className="truncate text-sm font-extrabold text-slate-900 sm:text-lg">
                 Đổi giá hàng loạt theo %
               </h2>
-              <p className="text-xs font-medium text-slate-500">
+              <p className="truncate text-[0.6875rem] font-medium text-slate-500 sm:text-xs">
                 Đang áp dụng cho {products.length} sản phẩm đã chọn
               </p>
             </div>
@@ -1517,6 +1602,7 @@ function BulkPriceModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Đóng"
             className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
@@ -1524,70 +1610,22 @@ function BulkPriceModal({
         </div>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          {/* Controls */}
-          <div className="space-y-3 border-b border-slate-200 bg-slate-50/70 p-3.5 sm:space-y-3.5 sm:px-6 sm:py-4">
-            {/* Target Selector */}
-            <div>
-              <div className="mb-1.5 text-xs font-bold text-slate-600">Áp dụng cho</div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {BULK_PRICE_TARGET_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => handleSelectTarget(opt.value)}
-                    className={`rounded-xl px-2.5 py-2 text-xs font-extrabold transition ${
-                      target === opt.value
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Percent + Rounding Row */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-6">
-                <label className="mb-1 block text-xs font-bold text-slate-600">
-                  {target === 'sell_from_cost' ? 'Tỷ lệ lợi nhuận (%)' : 'Mức thay đổi (%)'}
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.5"
-                    autoFocus
-                    value={percentInput}
-                    onChange={(e) => {
-                      setPercentInput(e.target.value);
-                      if (error) setError('');
-                    }}
-                    placeholder={target === 'sell_from_cost' ? 'VD: 10' : 'VD: 5 hoặc -10'}
-                    className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-3.5 pr-9 text-base font-extrabold text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15 tabular-nums"
-                  />
-                  <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-extrabold text-slate-400">
-                    %
-                  </span>
-                </div>
-                <p className="mt-1 text-[0.6875rem] font-medium text-slate-500">
-                  {target === 'sell_from_cost'
-                    ? 'Tỷ lệ lợi nhuận % tính trên giá vốn'
-                    : 'Số dương (+) để tăng, số âm (−) để giảm'}
-                </p>
-              </div>
-
-              <div className="sm:col-span-6">
-                <div className="mb-1 text-xs font-bold text-slate-600">Làm tròn đến</div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {BULK_PRICE_ROUNDING_OPTIONS.map((opt) => (
+          {/* Single Scrolling Container for Controls + Preview */}
+          <div className="pos-scroll flex-1 overflow-y-auto">
+            {/* Controls */}
+            <div className="space-y-3 border-b border-slate-200 bg-slate-50/70 px-3.5 py-3 sm:space-y-3.5 sm:px-6 sm:py-4">
+              {/* Target Selector */}
+              <div>
+                <div className="mb-1.5 text-xs font-bold text-slate-600">Áp dụng cho</div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {BULK_PRICE_TARGET_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() => setRounding(opt.value)}
-                      className={`rounded-xl py-2 text-xs font-extrabold transition tabular-nums ${
-                        rounding === opt.value
-                          ? 'bg-slate-900 text-white shadow-xs'
+                      onClick={() => handleSelectTarget(opt.value)}
+                      className={`min-h-10 rounded-xl px-2.5 py-2 text-xs font-extrabold transition ${
+                        target === opt.value
+                          ? 'bg-blue-600 text-white shadow-xs'
                           : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -1596,136 +1634,190 @@ function BulkPriceModal({
                   ))}
                 </div>
               </div>
-            </div>
 
-            {/* Quick Presets */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-0.5 text-[0.6875rem] font-bold text-slate-500">Chọn nhanh:</span>
-              {presets.map((val) => {
-                const label = val > 0 ? `+${val}%` : `${val}%`;
-                const active = isPercentValid && parsedPercent === val;
-                return (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => {
-                      setPercentInput(String(val));
-                      if (error) setError('');
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-extrabold transition tabular-nums ${
-                      active
-                        ? val < 0
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-blue-600 text-white'
-                        : val < 0
-                          ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+              {/* Percent + Rounding Row */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <div className="sm:col-span-6">
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    {target === 'sell_from_cost' ? 'Tỷ lệ lợi nhuận (%)' : 'Mức thay đổi (%)'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoFocus
+                      value={percentInput}
+                      onChange={(e) => {
+                        setPercentInput(e.target.value);
+                        if (error) setError('');
+                      }}
+                      placeholder={target === 'sell_from_cost' ? 'VD: 10' : 'VD: 5 hoặc -10'}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-3.5 pr-9 text-base font-extrabold text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15 tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-extrabold text-slate-400">
+                      %
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[0.6875rem] font-medium text-slate-500">
+                    {target === 'sell_from_cost'
+                      ? 'Nhập tỷ lệ lợi nhuận % tính trên giá vốn (VD: 15)'
+                      : 'Số dương để tăng (VD: 5), số âm để giảm (VD: -10)'}
+                  </p>
+                </div>
 
-            {/* Include units checkbox */}
-            {target !== 'cost_price' && (
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={includeUnits}
-                  onChange={(e) => setIncludeUnits(e.target.checked)}
-                  className="h-4 w-4 rounded accent-blue-600"
-                />
-                Cập nhật luôn giá các đơn vị quy đổi (Thùng, Lốc, Cuộn...)
-              </label>
-            )}
-
-            {!isPercentValid && trimmedPercent !== '' && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">
-                {target === 'sell_from_cost'
-                  ? 'Vui lòng nhập tỷ lệ % hợp lệ từ 0% đến 1000%.'
-                  : 'Vui lòng nhập % hợp lệ từ -99% đến 1000%.'}
+                <div className="sm:col-span-6">
+                  <div className="mb-1 text-xs font-bold text-slate-600">Làm tròn đến</div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {BULK_PRICE_ROUNDING_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setRounding(opt.value)}
+                        className={`min-h-10 rounded-xl px-1 py-2 text-xs font-extrabold transition tabular-nums ${
+                          rounding === opt.value
+                            ? 'bg-slate-900 text-white shadow-xs'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            )}
 
-            {error && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">
-                {error}
-              </div>
-            )}
-          </div>
+              {/* Include units checkbox */}
+              {target !== 'cost_price' && (
+                <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 active:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={includeUnits}
+                    onChange={(e) => setIncludeUnits(e.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded accent-blue-600"
+                  />
+                  <span>Cập nhật luôn giá các đơn vị quy đổi (Thùng, Lốc, Cuộn...)</span>
+                </label>
+              )}
 
-          {/* Live Preview */}
-          <div className="pos-scroll flex-1 overflow-y-auto px-3.5 py-3 sm:px-6">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Xem trước trước → sau ({products.length})
-              </span>
-              {isPercentValid && (
-                <span className="text-[0.6875rem] font-bold text-slate-500">
-                  Làm tròn {formatVND(rounding)}
-                </span>
+              {!isPercentValid && trimmedPercent !== '' && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                  {target === 'sell_from_cost'
+                    ? 'Vui lòng nhập tỷ lệ % hợp lệ từ 0% đến 1000%.'
+                    : 'Vui lòng nhập % hợp lệ từ -99% đến 1000%.'}
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                  {error}
+                </div>
               )}
             </div>
 
-            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-              {products.map((p) => {
-                const nextSell =
-                  !isPercentValid
-                    ? p.sell_price
-                    : target === 'sell_price' || target === 'both'
-                      ? p.sell_price > 0
-                        ? computeAdjustedPrice(p.sell_price, parsedPercent, rounding)
-                        : p.sell_price
-                      : target === 'sell_from_cost'
+            {/* Live Preview */}
+            <div className="px-3.5 py-3 sm:px-6">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Xem trước ({products.length})
+                </span>
+                {isPercentValid && (
+                  <span className="shrink-0 text-[0.6875rem] font-bold text-slate-500">
+                    Làm tròn {formatVND(rounding)}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {products.map((p) => {
+                  const nextSell =
+                    !isPercentValid
+                      ? p.sell_price
+                      : target === 'sell_price' || target === 'both'
+                        ? p.sell_price > 0
+                          ? computeAdjustedPrice(p.sell_price, parsedPercent, rounding)
+                          : p.sell_price
+                        : target === 'sell_from_cost'
+                          ? p.cost_price > 0
+                            ? computeAdjustedPrice(p.cost_price, parsedPercent, rounding)
+                            : p.sell_price
+                          : p.sell_price;
+
+                  const nextCost =
+                    !isPercentValid
+                      ? p.cost_price
+                      : target === 'cost_price' || target === 'both'
                         ? p.cost_price > 0
                           ? computeAdjustedPrice(p.cost_price, parsedPercent, rounding)
-                          : p.sell_price
-                        : p.sell_price;
+                          : p.cost_price
+                        : p.cost_price;
 
-                const nextCost =
-                  !isPercentValid
-                    ? p.cost_price
-                    : target === 'cost_price' || target === 'both'
-                      ? p.cost_price > 0
-                        ? computeAdjustedPrice(p.cost_price, parsedPercent, rounding)
-                        : p.cost_price
-                      : p.cost_price;
+                  const showUnitsPreview =
+                    includeUnits && target !== 'cost_price' && p.units.length > 0;
 
-                const showUnitsPreview =
-                  includeUnits && target !== 'cost_price' && p.units.length > 0;
-
-                return (
-                  <div key={p.id} className="space-y-1.5 px-3 py-2.5">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
+                  return (
+                    <div
+                      key={p.id}
+                      className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="min-w-0">
                         <div className="truncate text-sm font-bold text-slate-900">{p.name}</div>
                         <div className="text-[0.6875rem] font-semibold text-slate-500">
                           {p.sku} • /{p.base_unit}
                           {target === 'sell_from_cost' && (
-                            <span className="ml-1.5">
-                              • Giá vốn: {formatVND(p.cost_price)}
-                            </span>
+                            <span className="ml-1.5">• Giá vốn: {formatVND(p.cost_price)}</span>
                           )}
                         </div>
                       </div>
 
                       {target !== 'both' ? (
-                        <div className="flex items-center gap-1.5 text-xs tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs tabular-nums">
                           {target === 'cost_price' ? (
                             <>
-                              <span className="text-slate-500 line-through">
-                                {formatVND(p.cost_price)}
-                              </span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-extrabold text-slate-900">
-                                {formatVND(nextCost)}
-                              </span>
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <span className="text-[0.6875rem] font-semibold text-slate-500">
+                                  Vốn:
+                                </span>
+                                <span className="text-slate-500 line-through">
+                                  {formatVND(p.cost_price)}
+                                </span>
+                                <span className="text-slate-400">→</span>
+                                <span className="font-extrabold text-slate-900">
+                                  {formatVND(nextCost)}
+                                </span>
+                              </div>
                               {renderDeltaBadge(p.cost_price, nextCost)}
                             </>
                           ) : (
                             <>
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <span className="text-[0.6875rem] font-semibold text-slate-500">
+                                  Bán:
+                                </span>
+                                <span className="text-slate-500 line-through">
+                                  {formatVND(p.sell_price)}
+                                </span>
+                                <span className="text-slate-400">→</span>
+                                <span className="font-extrabold text-blue-700">
+                                  {formatVND(nextSell)}
+                                </span>
+                              </div>
+                              {renderDeltaBadge(
+                                p.sell_price,
+                                nextSell,
+                                target === 'sell_from_cost' && p.cost_price <= 0
+                                  ? 'Vốn 0'
+                                  : 'Giữ nguyên'
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs tabular-nums">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span className="text-[0.6875rem] font-semibold text-slate-500">
+                                Bán:
+                              </span>
                               <span className="text-slate-500 line-through">
                                 {formatVND(p.sell_price)}
                               </span>
@@ -1733,96 +1825,76 @@ function BulkPriceModal({
                               <span className="font-extrabold text-blue-700">
                                 {formatVND(nextSell)}
                               </span>
-                              {renderDeltaBadge(
-                                p.sell_price,
-                                nextSell,
-                                target === 'sell_from_cost' && p.cost_price <= 0
-                                  ? 'Giữ nguyên (vốn 0)'
-                                  : 'Giữ nguyên'
-                              )}
-                            </>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-end gap-1 text-xs tabular-nums">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[0.6875rem] font-semibold text-slate-500">
-                              Bán:
-                            </span>
-                            <span className="text-slate-500 line-through">
-                              {formatVND(p.sell_price)}
-                            </span>
-                            <span className="text-slate-400">→</span>
-                            <span className="font-extrabold text-blue-700">
-                              {formatVND(nextSell)}
-                            </span>
+                            </div>
                             {renderDeltaBadge(p.sell_price, nextSell)}
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[0.6875rem] font-semibold text-slate-500">
-                              Vốn:
-                            </span>
-                            <span className="text-slate-500 line-through">
-                              {formatVND(p.cost_price)}
-                            </span>
-                            <span className="text-slate-400">→</span>
-                            <span className="font-extrabold text-slate-900">
-                              {formatVND(nextCost)}
-                            </span>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span className="text-[0.6875rem] font-semibold text-slate-500">
+                                Vốn:
+                              </span>
+                              <span className="text-slate-500 line-through">
+                                {formatVND(p.cost_price)}
+                              </span>
+                              <span className="text-slate-400">→</span>
+                              <span className="font-extrabold text-slate-900">
+                                {formatVND(nextCost)}
+                              </span>
+                            </div>
                             {renderDeltaBadge(p.cost_price, nextCost)}
                           </div>
                         </div>
                       )}
-                    </div>
 
-                    {showUnitsPreview && (
-                      <div className="space-y-1 pl-2 border-l-2 border-blue-100">
-                        {p.units.map((u) => {
-                          const nextUnitSell = !isPercentValid
-                            ? u.sell_price
-                            : target === 'sell_from_cost'
-                              ? p.cost_price > 0
-                                ? computeAdjustedPrice(
-                                    p.cost_price * u.conversion_rate,
-                                    parsedPercent,
-                                    rounding
-                                  )
-                                : u.sell_price
-                              : u.sell_price > 0
-                                ? computeAdjustedPrice(u.sell_price, parsedPercent, rounding)
-                                : u.sell_price;
+                      {showUnitsPreview && (
+                        <div className="space-y-1.5 border-l-2 border-blue-200 pl-2.5">
+                          {p.units.map((u) => {
+                            const nextUnitSell = !isPercentValid
+                              ? u.sell_price
+                              : target === 'sell_from_cost'
+                                ? p.cost_price > 0
+                                  ? computeAdjustedPrice(
+                                      p.cost_price * u.conversion_rate,
+                                      parsedPercent,
+                                      rounding
+                                    )
+                                  : u.sell_price
+                                : u.sell_price > 0
+                                  ? computeAdjustedPrice(u.sell_price, parsedPercent, rounding)
+                                  : u.sell_price;
 
-                          return (
-                            <div
-                              key={u.id}
-                              className="flex flex-wrap items-center justify-between gap-1.5 text-[0.6875rem] tabular-nums"
-                            >
-                              <span className="font-semibold text-slate-600">
-                                {u.unit_name} ({u.conversion_rate} {p.base_unit})
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-slate-400 line-through">
-                                  {formatVND(u.sell_price)}
+                            return (
+                              <div
+                                key={u.id}
+                                className="flex flex-col gap-0.5 text-[0.6875rem] tabular-nums sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <span className="font-semibold text-slate-600">
+                                  {u.unit_name} ({u.conversion_rate} {p.base_unit})
                                 </span>
-                                <span className="text-slate-400">→</span>
-                                <span className="font-bold text-emerald-700">
-                                  {formatVND(nextUnitSell)}
-                                </span>
-                                {renderDeltaBadge(u.sell_price, nextUnitSell)}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-slate-400 line-through">
+                                    {formatVND(u.sell_price)}
+                                  </span>
+                                  <span className="text-slate-400">→</span>
+                                  <span className="font-bold text-emerald-700">
+                                    {formatVND(nextUnitSell)}
+                                  </span>
+                                  {renderDeltaBadge(u.sell_price, nextUnitSell)}
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Footer */}
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+          {/* Sticky Bottom Footer */}
+          <div className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-white px-3.5 py-3 sm:justify-end sm:px-6">
             <button
               type="button"
               onClick={onClose}
@@ -1833,7 +1905,7 @@ function BulkPriceModal({
             <button
               type="submit"
               disabled={!isPercentValid || saving}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 sm:text-sm"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 sm:flex-none sm:px-5 sm:text-sm"
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -2083,18 +2155,17 @@ function ProductFormModal({
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string>('');
   const [imageWorking, setImageWorking] = useState(false);
   const [imageError, setImageError] = useState('');
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [showImageLightbox, setShowImageLightbox] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const previewImageSrc = pendingImageDataUrl || resolveAssetUrl(currentImageUrl);
 
-  const handleSelectImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const uploadOrStageDataUrl = async (dataUrl: string) => {
     setImageError('');
     setImageWorking(true);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file);
       if (product) {
         const updated = await api.uploadProductImage(product.id, dataUrl);
         setCurrentImageUrl(updated.image_url);
@@ -2106,6 +2177,21 @@ function ProductFormModal({
     } catch (err) {
       setImageError(err instanceof Error ? err.message : 'Không thể xử lý ảnh.');
     } finally {
+      setImageWorking(false);
+    }
+  };
+
+  const handleSelectImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError('');
+    setImageWorking(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      await uploadOrStageDataUrl(dataUrl);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Không thể xử lý ảnh.');
       setImageWorking(false);
     }
   };
@@ -2288,7 +2374,9 @@ function ProductFormModal({
                 <img
                   src={previewImageSrc}
                   alt={name || 'Ảnh sản phẩm'}
-                  className="h-full w-full object-cover"
+                  title="Bấm để xem ảnh lớn"
+                  onClick={() => setShowImageLightbox(true)}
+                  className="h-full w-full cursor-zoom-in object-cover transition hover:opacity-90"
                 />
               ) : (
                 <ImageIcon className="h-7 w-7 text-slate-300" />
@@ -2306,19 +2394,42 @@ function ProductFormModal({
                 className="hidden"
                 onChange={(e) => void handleSelectImageFile(e)}
               />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => void handleSelectImageFile(e)}
+              />
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
                   disabled={imageWorking}
-                  onClick={() => imageInputRef.current?.click()}
-                  className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                  onClick={() => {
+                    if (canUseLiveCamera()) {
+                      setShowCameraModal(true);
+                    } else {
+                      cameraInputRef.current?.click();
+                    }
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
                 >
                   {imageWorking ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Camera className="h-3.5 w-3.5" />
                   )}
-                  {imageWorking ? 'Đang xử lý...' : 'Chọn / Chụp ảnh'}
+                  {imageWorking ? 'Đang xử lý...' : 'Chụp ảnh'}
+                </button>
+                <button
+                  type="button"
+                  disabled={imageWorking}
+                  onClick={() => imageInputRef.current?.click()}
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Chọn ảnh
                 </button>
                 {previewImageSrc && (
                   <button
@@ -2769,6 +2880,30 @@ function ProductFormModal({
           </div>
         </form>
       </div>
+
+      {showCameraModal && (
+        <CameraCaptureModal
+          title={name.trim() || 'Chụp ảnh sản phẩm'}
+          onCaptured={(dataUrl) => {
+            setShowCameraModal(false);
+            void uploadOrStageDataUrl(dataUrl);
+          }}
+          onPickFromGallery={() => {
+            setShowCameraModal(false);
+            imageInputRef.current?.click();
+          }}
+          onClose={() => setShowCameraModal(false)}
+        />
+      )}
+
+      {showImageLightbox && previewImageSrc && (
+        <ImageLightboxModal
+          imageUrl={previewImageSrc}
+          title={name.trim() || 'Ảnh sản phẩm'}
+          subtitle={sellPrice > 0 ? `${formatVND(sellPrice)} / ${baseUnit}` : undefined}
+          onClose={() => setShowImageLightbox(false)}
+        />
+      )}
     </div>
   );
 }
