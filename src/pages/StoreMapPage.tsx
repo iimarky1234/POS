@@ -30,8 +30,12 @@ import {
   daysUntilExpiry,
   formatQty,
   formatVND,
-  normalizeVi,
 } from '../../shared/format.ts';
+import {
+  buildProductSearchFields,
+  filterAndSortByProductSearch,
+  type ProductSearchFields,
+} from '../../shared/productSearch.ts';
 import type {
   MapBlock,
   MapBlockColor,
@@ -455,18 +459,22 @@ export function StoreMapPage({
     return set;
   }, [storeMap.placements, blockById, productById]);
 
+  const productSearchFieldsById = useMemo(() => {
+    const map = new Map<string, ProductSearchFields>();
+    for (const p of products) {
+      map.set(p.id, buildProductSearchFields(p));
+    }
+    return map;
+  }, [products]);
+
   const unplacedProducts = useMemo(() => {
-    const q = normalizeVi(unplacedSearch);
-    return products.filter((p) => {
-      if (placedProductIds.has(p.id)) return false;
-      if (!q) return true;
-      return (
-        normalizeVi(p.name).includes(q) ||
-        normalizeVi(p.sku).includes(q) ||
-        p.barcode.includes(unplacedSearch.trim())
-      );
-    });
-  }, [products, placedProductIds, unplacedSearch]);
+    const unplaced = products.filter((p) => !placedProductIds.has(p.id));
+    return filterAndSortByProductSearch(
+      unplaced,
+      (p) => productSearchFieldsById.get(p.id) ?? buildProductSearchFields(p),
+      unplacedSearch
+    );
+  }, [products, productSearchFieldsById, placedProductIds, unplacedSearch]);
 
   const totalUnplacedCount = useMemo(
     () => products.filter((p) => !placedProductIds.has(p.id)).length,
@@ -511,17 +519,12 @@ export function StoreMapPage({
   }, [activeHighlightId, selectedBlockId, openBlockModal, modalTab]);
 
   const searchResults = useMemo(() => {
-    const q = normalizeVi(searchQuery);
-    const list = products.filter((p) => {
-      if (!q) return true;
-      return (
-        normalizeVi(p.name).includes(q) ||
-        normalizeVi(p.sku).includes(q) ||
-        p.barcode.includes(searchQuery.trim())
-      );
-    });
-    return list.slice(0, 12);
-  }, [products, searchQuery]);
+    return filterAndSortByProductSearch(
+      products,
+      (p) => productSearchFieldsById.get(p.id) ?? buildProductSearchFields(p),
+      searchQuery
+    ).slice(0, 12);
+  }, [products, productSearchFieldsById, searchQuery]);
 
   const highlightedProduct = activeHighlightId
     ? productById.get(activeHighlightId) || null
@@ -1520,6 +1523,7 @@ export function StoreMapPage({
               placements={placementsByBlock.get(selectedBlock.id) || []}
               products={products}
               productById={productById}
+              productSearchFieldsById={productSearchFieldsById}
               storeMap={storeMap}
               activeHighlightId={activeHighlightId}
               highlightedCardRef={highlightedCardRef}
@@ -1834,6 +1838,7 @@ function BlockOverlayModalContent({
   placements,
   products,
   productById,
+  productSearchFieldsById,
   storeMap,
   activeHighlightId,
   highlightedCardRef,
@@ -1851,6 +1856,7 @@ function BlockOverlayModalContent({
   placements: ProductPlacement[];
   products: ProductWithDetails[];
   productById: Map<string, ProductWithDetails>;
+  productSearchFieldsById: Map<string, ProductSearchFields>;
   storeMap: StoreMapData;
   activeHighlightId: string | null;
   highlightedCardRef: React.MutableRefObject<HTMLDivElement | null>;
@@ -2326,19 +2332,14 @@ function BlockOverlayModalContent({
                     : '';
                 const isPickerOpen = pickerTier === tier;
                 const placedInTier = new Set(tierPlacements.map((pl) => pl.product_id));
-                const pickerQ = normalizeVi(pickerQuery);
                 const availableProducts = isPickerOpen
-                  ? products
-                      .filter((p) => {
-                        if (placedInTier.has(p.id)) return false;
-                        if (!pickerQ) return true;
-                        return (
-                          normalizeVi(p.name).includes(pickerQ) ||
-                          normalizeVi(p.sku).includes(pickerQ) ||
-                          p.barcode.includes(pickerQuery.trim())
-                        );
-                      })
-                      .slice(0, 10)
+                  ? filterAndSortByProductSearch(
+                      products.filter((p) => !placedInTier.has(p.id)),
+                      (p) =>
+                        productSearchFieldsById.get(p.id) ??
+                        buildProductSearchFields(p),
+                      pickerQuery
+                    ).slice(0, 10)
                   : [];
 
                 return (

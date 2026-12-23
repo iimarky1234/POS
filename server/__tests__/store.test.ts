@@ -1705,4 +1705,23 @@ describe('SQLite Store: Scoped API Keys, Search & Agent Summary', () => {
       expect(lowItem?.locations).toContain('KTT • T2');
     }
   });
+
+  it('finds products with forgiving multi-token ranked search', async () => {
+    const pipe = await createProduct({
+      name: 'Ống PVC nối 49mm dày',
+      category: 'Điện nước',
+      base_unit: 'Cái',
+      cost_price: 10000,
+      sell_price: 15000,
+      current_stock: 20,
+      min_stock: 5,
+      is_quick_access: false,
+      allow_decimal: false,
+      units: [],
+    });
+
+    const result = await searchProducts({ q: 'Ong noi day 49' });
+    expect(result.items.length).toBeGreaterThan(0);
+    expect(result.items[0].id).toBe(pipe.id);
+  });
 });

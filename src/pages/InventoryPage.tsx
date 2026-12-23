@@ -38,7 +38,6 @@ import {
   formatDateVN,
   formatQty,
   formatVND,
-  normalizeVi,
 } from '../../shared/format.ts';
 import type {
   BarcodeCandidate,
@@ -63,7 +62,7 @@ import { compressImageFileToDataUrl } from '../lib/imageUpload.ts';
 import type { PendingProductItem } from '../lib/offlineQueue.ts';
 import {
   buildProductSearchIndex,
-  matchesIndexedProduct,
+  filterAndSortIndexedProducts,
   useMediaQuery,
 } from '../lib/productSearch.ts';
 import type { ProductLocationInfo } from './StoreMapPage.tsx';
@@ -277,14 +276,13 @@ export function InventoryPage({
   }, [selectedCategory, categoryOptionsWithCounts]);
 
   const filteredEntries = useMemo(() => {
-    const rawTrimmed = deferredSearch.trim();
-    const normQuery = normalizeVi(rawTrimmed);
-    return tabEntries.filter((entry) => {
+    const catEntries = tabEntries.filter((entry) => {
       if (selectedCategory !== 'ALL' && entry.product.category !== selectedCategory) {
         return false;
       }
-      return matchesIndexedProduct(entry, normQuery, rawTrimmed);
+      return true;
     });
+    return filterAndSortIndexedProducts(catEntries, deferredSearch);
   }, [tabEntries, selectedCategory, deferredSearch]);
 
   const filteredProducts = useMemo(

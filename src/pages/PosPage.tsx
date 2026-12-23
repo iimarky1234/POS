@@ -23,7 +23,6 @@ import {
   formatQty,
   formatVND,
   isValidQtyDraft,
-  normalizeVi,
   parsePositiveQtyDraft,
   roundQty,
   roundVND,
@@ -46,7 +45,7 @@ import { QuickEntryPopover } from '../components/QuickEntryPopover.tsx';
 import { VndInput } from '../components/VndInput.tsx';
 import {
   buildProductSearchIndex,
-  matchesIndexedProduct,
+  filterAndSortIndexedProducts,
   useMediaQuery,
 } from '../lib/productSearch.ts';
 import type { ProductLocationInfo } from './StoreMapPage.tsx';
@@ -316,9 +315,7 @@ export function PosPage({
   const productIndex = useMemo(() => buildProductSearchIndex(products), [products]);
 
   const filteredEntries = useMemo(() => {
-    const rawTrimmed = deferredSearch.trim();
-    const normQuery = normalizeVi(rawTrimmed);
-    return productIndex.filter((entry) => {
+    const categoryFiltered = productIndex.filter((entry) => {
       const p = entry.product;
       if (categoryFilter === 'QUICK' && !p.is_quick_access) return false;
       if (
@@ -328,8 +325,9 @@ export function PosPage({
       ) {
         return false;
       }
-      return matchesIndexedProduct(entry, normQuery, rawTrimmed);
+      return true;
     });
+    return filterAndSortIndexedProducts(categoryFiltered, deferredSearch);
   }, [productIndex, deferredSearch, categoryFilter]);
 
   useEffect(() => {
@@ -506,8 +504,7 @@ export function PosPage({
     }
 
     // 2. Match directly against live search index so barcode scanners never read stale deferred results
-    const normQuery = normalizeVi(raw);
-    const liveMatches = productIndex.filter((entry) => {
+    const categoryFiltered = productIndex.filter((entry) => {
       const p = entry.product;
       if (categoryFilter === 'QUICK' && !p.is_quick_access) return false;
       if (
@@ -517,8 +514,9 @@ export function PosPage({
       ) {
         return false;
       }
-      return matchesIndexedProduct(entry, normQuery, raw);
+      return true;
     });
+    const liveMatches = filterAndSortIndexedProducts(categoryFiltered, raw);
     if (liveMatches.length === 1) {
       e.preventDefault();
       const only = liveMatches[0].product;

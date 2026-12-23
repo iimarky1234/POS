@@ -17,6 +17,10 @@ import {
   roundQty,
   roundVND,
 } from '../shared/format.ts';
+import {
+  buildProductSearchFields,
+  filterAndSortByProductSearch,
+} from '../shared/productSearch.ts';
 import type {
   AgentStoreSummary,
   ApiKeyRecord,
@@ -3676,7 +3680,6 @@ export async function searchProducts(params: {
   const today = getTodayVN();
 
   const rawQ = String(params.q || '').trim();
-  const normQ = rawQ ? normalizeVi(rawQ) : '';
   const categoryFilter = String(params.category || '').trim().toLowerCase();
   const hasExpiringFilter =
     params.expiring_days !== undefined && Number.isFinite(Number(params.expiring_days));
@@ -3684,17 +3687,12 @@ export async function searchProducts(params: {
 
   let matched = allProducts;
 
-  if (normQ) {
-    const normTokens = normQ.split(/\s+/).filter(Boolean);
-    matched = matched.filter((p) => {
-      const fields = [
-        normalizeVi(p.name),
-        normalizeVi(p.sku),
-        p.barcode ? normalizeVi(p.barcode) : '',
-        ...p.units.map((u) => (u.barcode ? normalizeVi(u.barcode) : '')),
-      ];
-      return normTokens.every((tok) => fields.some((field) => field.includes(tok)));
-    });
+  if (rawQ) {
+    matched = filterAndSortByProductSearch(
+      matched,
+      buildProductSearchFields,
+      rawQ
+    );
   }
 
   if (categoryFilter) {

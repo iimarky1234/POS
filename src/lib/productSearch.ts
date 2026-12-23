@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react';
-import { daysUntilExpiry, getTodayVN, normalizeVi } from '../../shared/format.ts';
+import { daysUntilExpiry, getTodayVN } from '../../shared/format.ts';
+import {
+  buildProductSearchFields,
+  filterAndSortByProductSearch,
+  matchesProductSearch,
+  prepareProductSearchQuery,
+  type ProductSearchFields,
+} from '../../shared/productSearch.ts';
 import type { ProductWithDetails } from '../../shared/types.ts';
 
 export interface IndexedProduct {
   product: ProductWithDetails;
+  searchFields: ProductSearchFields;
   normName: string;
   normSku: string;
   barcodeLower: string;
@@ -15,16 +23,18 @@ export function buildProductSearchIndex(
   products: ProductWithDetails[]
 ): IndexedProduct[] {
   const todayVN = getTodayVN();
-  return products.map((product) => ({
-    product,
-    normName: normalizeVi(product.name),
-    normSku: normalizeVi(product.sku),
-    barcodeLower: (product.barcode || '').toLowerCase(),
-    unitBarcodesLower: product.units
-      .map((u) => (u.barcode || '').toLowerCase())
-      .filter(Boolean),
-    expDays: daysUntilExpiry(product.nearest_expiry_date, todayVN),
-  }));
+  return products.map((product) => {
+    const searchFields = buildProductSearchFields(product);
+    return {
+      product,
+      searchFields,
+      normName: searchFields.normName,
+      normSku: searchFields.normSku,
+      barcodeLower: searchFields.barcodeLower,
+      unitBarcodesLower: searchFields.unitBarcodesLower,
+      expDays: daysUntilExpiry(product.nearest_expiry_date, todayVN),
+    };
+  });
 }
 
 export function matchesIndexedProduct(
@@ -32,13 +42,20 @@ export function matchesIndexedProduct(
   normQuery: string,
   rawQueryTrimmed: string
 ): boolean {
-  if (!normQuery) return true;
-  const rawLower = rawQueryTrimmed.toLowerCase();
-  return (
-    entry.normName.includes(normQuery) ||
-    entry.normSku.includes(normQuery) ||
-    entry.barcodeLower.includes(rawLower) ||
-    entry.unitBarcodesLower.some((b) => b.includes(rawLower))
+  return matchesProductSearch(
+    entry.searchFields,
+    prepareProductSearchQuery(rawQueryTrimmed || normQuery)
+  );
+}
+
+export function filterAndSortIndexedProducts(
+  entries: IndexedProduct[],
+  rawQuery: string
+): IndexedProduct[] {
+  return filterAndSortByProductSearch(
+    entries,
+    (entry) => entry.searchFields,
+    rawQuery
   );
 }
 
