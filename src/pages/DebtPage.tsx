@@ -3,19 +3,25 @@ import {
   ArrowLeft,
   Banknote,
   BookOpen,
+  ChevronRight,
   Download,
   Phone,
+  Receipt,
   Search,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { formatDateTimeVN, formatVND, normalizeVi } from '../../shared/format.ts';
-import type { Customer, DebtPaymentInput, DebtTransaction } from '../../shared/types.ts';
+import type { Customer, DebtPaymentInput, DebtTransaction, Order } from '../../shared/types.ts';
 import { api } from '../api.ts';
+import { OrderDetailModal } from '../components/OrderDetailModal.tsx';
 
 interface DebtPageProps {
   customers: Customer[];
+  orders: Order[];
+  onReprint?: (order: Order) => void;
+  onVoidOrder?: (orderId: string, reason: string) => Promise<void>;
   onCreateCustomer: (input: {
     name: string;
     phone?: string;
@@ -29,6 +35,9 @@ interface DebtPageProps {
 
 export function DebtPage({
   customers,
+  orders,
+  onReprint,
+  onVoidOrder,
   onCreateCustomer,
   onPayDebt,
   onDeleteCustomer,
@@ -44,6 +53,34 @@ export function DebtPage({
   const [payTarget, setPayTarget] = useState<Customer | null>(null);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [viewingOrderId, setViewingOrderId] = useState<string | null>(null);
+
+  const orderById = useMemo(
+    () => new Map(orders.map((o) => [o.id, o])),
+    [orders]
+  );
+
+  const orderByCode = useMemo(
+    () => new Map(orders.map((o) => [o.order_code.toUpperCase(), o])),
+    [orders]
+  );
+
+  const resolveLinkedOrder = (t: DebtTransaction): Order | null => {
+    if (t.order_id) {
+      const byId = orderById.get(t.order_id);
+      if (byId) return byId;
+    }
+    const match = t.note?.match(/\b(HD[A-Z0-9-]+)\b/i);
+    if (match) {
+      return orderByCode.get(match[1].toUpperCase()) ?? null;
+    }
+    return null;
+  };
+
+  const viewingOrder = useMemo(
+    () => (viewingOrderId ? orderById.get(viewingOrderId) ?? null : null),
+    [viewingOrderId, orderById]
+  );
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) || null,
@@ -237,7 +274,7 @@ export function DebtPage({
           }
         >
           {mobileDetailOpen && selectedCustomer && (
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 shadow-2xs lg:hidden">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] shadow-2xs lg:hidden">
               <button
                 type="button"
                 onClick={() => setMobileDetailOpen(false)}
@@ -318,38 +355,84 @@ export function DebtPage({
                     </div>
                   ) : (
                     <div className="space-y-2.5 lg:max-h-[500px] lg:overflow-y-auto lg:pr-1">
-                      {transactions.map((t) => (
-                        <div
-                          key={t.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-bold text-slate-900">
-                              {t.type === 'credit_sale'
-                                ? 'Ghi nợ mua hàng'
-                                : t.type === 'payment'
-                                  ? 'Thu tiền nợ'
-                                  : 'Hoàn nợ (Hủy đơn)'}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              {formatDateTimeVN(t.created_at)} • {t.note}
-                            </div>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <div
-                              className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${
-                                t.type === 'credit_sale' ? 'text-rose-700' : 'text-emerald-700'
-                              }`}
+                      {transactions.map((t) => {
+                        const linkedOrder = resolveLinkedOrder(t);
+                        const label =
+                          t.type === 'credit_sale'
+                            ? 'Ghi nợ mua hàng'
+                            : t.type === 'payment'
+                              ? 'Thu tiền nợ'
+                              : 'Hoàn nợ (Hủy đơn)';
+
+                        if (linkedOrder) {
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setViewingOrderId(linkedOrder.id)}
+                              className="group flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:border-blue-400 hover:bg-blue-50/40 active:bg-blue-50/70 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                             >
-                              {t.type === 'credit_sale' ? '+' : '-'}
-                              {formatVND(t.amount)}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900">
+                                  <span>{label}</span>
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[0.6875rem] font-extrabold text-blue-700 group-hover:bg-blue-100">
+                                    <Receipt className="h-3 w-3 shrink-0" />
+                                    {linkedOrder.order_code}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-slate-500">
+                                  {formatDateTimeVN(t.created_at)} • {t.note}
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <div className="text-right">
+                                  <div
+                                    className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${
+                                      t.type === 'credit_sale'
+                                        ? 'text-rose-700'
+                                        : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {t.type === 'credit_sale' ? '+' : '-'}
+                                    {formatVND(t.amount)}
+                                  </div>
+                                  <div className="whitespace-nowrap text-[0.6875rem] font-semibold text-slate-500 tabular-nums">
+                                    Còn nợ: {formatVND(t.balance_after)}
+                                  </div>
+                                </div>
+                                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-blue-600" />
+                              </div>
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={t.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-bold text-slate-900">{label}</div>
+                              <div className="text-xs text-slate-500">
+                                {formatDateTimeVN(t.created_at)} • {t.note}
+                              </div>
                             </div>
-                            <div className="whitespace-nowrap text-[0.6875rem] font-semibold text-slate-500 tabular-nums">
-                              Còn nợ: {formatVND(t.balance_after)}
+                            <div className="shrink-0 text-right">
+                              <div
+                                className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${
+                                  t.type === 'credit_sale' ? 'text-rose-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {t.type === 'credit_sale' ? '+' : '-'}
+                                {formatVND(t.amount)}
+                              </div>
+                              <div className="whitespace-nowrap text-[0.6875rem] font-semibold text-slate-500 tabular-nums">
+                                Còn nợ: {formatVND(t.balance_after)}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </>
@@ -382,6 +465,15 @@ export function DebtPage({
             setShowAddCustomer(false);
           }}
           onClose={() => setShowAddCustomer(false)}
+        />
+      )}
+
+      {viewingOrder && (
+        <OrderDetailModal
+          order={viewingOrder}
+          onReprint={onReprint}
+          onVoidOrder={onVoidOrder}
+          onClose={() => setViewingOrderId(null)}
         />
       )}
     </div>

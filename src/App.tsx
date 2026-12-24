@@ -367,6 +367,20 @@ export function App() {
     }, 180);
   }, []);
 
+  const handleReprintOrder = useCallback((order: Order) => {
+    setPrintOrder(order);
+    setReceiptModalState({ order, isNewSale: false });
+  }, []);
+
+  const handleVoidOrder = useCallback(
+    async (orderId: string, reason: string) => {
+      await api.voidOrder(orderId, reason);
+      await loadAll();
+      showToast('Đã hủy đơn và hoàn lại tồn kho / công nợ.');
+    },
+    [loadAll, showToast]
+  );
+
   const alertCount = useMemo(
     () =>
       products.filter((p) => {
@@ -1081,6 +1095,9 @@ export function App() {
                 {activeTab === 'debt' && (
                   <DebtPage
                     customers={customers}
+                    orders={orders}
+                    onReprint={handleReprintOrder}
+                    onVoidOrder={handleVoidOrder}
                     onCreateCustomer={async (input) => {
                       const created = await api.createCustomer(input);
                       setCustomers((prev) => [...prev, created]);
@@ -1104,15 +1121,8 @@ export function App() {
                 {activeTab === 'orders' && (
                   <OrdersPage
                     orders={orders}
-                    onReprint={(order) => {
-                      setPrintOrder(order);
-                      setReceiptModalState({ order, isNewSale: false });
-                    }}
-                    onVoidOrder={async (orderId, reason) => {
-                      await api.voidOrder(orderId, reason);
-                      await loadAll();
-                      showToast('Đã hủy đơn và hoàn lại tồn kho / công nợ.');
-                    }}
+                    onReprint={handleReprintOrder}
+                    onVoidOrder={handleVoidOrder}
                     onToast={showToast}
                   />
                 )}
